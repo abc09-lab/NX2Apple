@@ -74,6 +74,16 @@ jobs:
         if: steps.check_done.outputs.done != 'true'
         with:
           submodules: recursive
+
+      - uses: actions/cache/restore@v4
+        if: steps.check_done.outputs.done != 'true'
+        with:
+          path: |
+            game_in
+            prod.keys
+          key: nx2apple-hotload-cache-${{ env.RELEASE_TAG }}-${{ github.sha }}
+          restore-keys: |
+            nx2apple-hotload-cache-${{ env.RELEASE_TAG }}-
       - name: Fetch game, DLC and keys
         if: steps.check_done.outputs.done != 'true'
         env:
@@ -100,6 +110,12 @@ jobs:
           { [ "$ZIP_PASS" = "none" ] || [ "$ZIP_PASS" = "NONE" ]; } && ZIP_PASS=""
 
           mkdir -p game_in
+          if find game_in -maxdepth 2 -type f \( -iname "*.nsp" -o -iname "*.nup" -o -iname "*.xci" \) | grep -q .; then
+            echo "Cache hit: game files already restored, skipping download!"
+            ls -lh game_in
+            exit 0
+          fi
+
           if [ -n "$URL_2" ]; then
             curl -fL --retry 5 --retry-all-errors "$URL_1" -o base.z01
             curl -fL --retry 5 --retry-all-errors "$URL_2" -o base.zip
@@ -128,7 +144,7 @@ jobs:
           rm -f base.z01 base.zip base.pkg dlc.pkg upd.pkg
           ls -lh game_in
 
-      - name: Sync NX2Apple engine and restore cache
+      - name: Sync NX2Apple engine
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
@@ -137,47 +153,76 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -m pip install -U pip lz4 "capstone>=5,<6" fonttools nsz zbic
           "$RUNNER_TEMP/venv/bin/python" tools/engine.py sync
 
-      - uses: actions/cache/restore@v4
-        if: steps.check_done.outputs.done != 'true'
-        with:
-          path: game_in/*_build/shader
-          key: nx2apple-cache-${{ env.RELEASE_TAG }}-${{ github.sha }}
-          restore-keys: |
-            nx2apple-cache-${{ env.RELEASE_TAG }}-
-
-      - name: Build Game Framework and IMG assets
+      - name: Build Game Framework and Game Data
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
+          rm -rf build_out
           mkdir -p build_out/shell_fw
           KEYS_ARG=""
           [ -s prod.keys ] && KEYS_ARG="--keys prod.keys"
           "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py game_in \
             $KEYS_ARG --gpu none --shell-framework build_out/shell_fw -o build_out/Game_Framework.ipa
 
-      - name: Save shader cache
+      - name: Check cache size before saving
+        id: cache_size
         if: always() && steps.check_done.outputs.done != 'true'
+        run: |
+          set -euo pipefail
+          find game_in -maxdepth 2 -mindepth 2 -path "*_build/*" ! -name "shader" -exec rm -rf {} + 2>/dev/null || true
+          TOTAL_MB=$(du -sm game_in 2>/dev/null | awk '{print $1}' || echo 0)
+          SHADER_MB=$(du -sm game_in/*_build/shader 2>/dev/null | awk '{sum+=$1} END {print sum+0}')
+          echo "Total (game + shader): ${TOTAL_MB} MB | Shader only: ${SHADER_MB} MB"
+          if [ "$TOTAL_MB" -gt 0 ] && [ "$TOTAL_MB" -lt 9500 ]; then
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+          elif [ "$SHADER_MB" -gt 0 ] && [ "$SHADER_MB" -lt 9500 ]; then
+            echo "mode=shader" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=none" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save full hotload cache (< 9.5GB)
+        if: always() && steps.check_done.outputs.done != 'true' && steps.cache_size.outputs.mode == 'full'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            game_in
+            prod.keys
+          key: nx2apple-hotload-cache-${{ env.RELEASE_TAG }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Save shader-only hotload cache (>= 9.5GB fallback)
+        if: always() && steps.check_done.outputs.done != 'true' && steps.cache_size.outputs.mode == 'shader'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: game_in/*_build/shader
-          key: nx2apple-cache-${{ env.RELEASE_TAG }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: nx2apple-hotload-cache-${{ env.RELEASE_TAG }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - name: Extract Framework + Game Data and upload to private Release
+      - name: Organize Frameworks + games/<TitleID> and upload
         if: steps.check_done.outputs.done != 'true'
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-          mkdir -p dist_pkg
-          cp -R build_out/shell_fw/* dist_pkg/ 2>/dev/null || true
-          find build_out game_in -type d \( -name "*.framework" -o -name "msl" \) -exec cp -R {} dist_pkg/ \;
-          find build_out game_in -type f -iname "*.img" -exec cp {} dist_pkg/ \;
-          ls -la dist_pkg
+          mkdir -p dist_pkg/Frameworks
+          cp -R build_out/shell_fw/* dist_pkg/Frameworks/ 2>/dev/null || true
+          find build_out game_in -type d -name "DmGame*.framework" -exec cp -R {} dist_pkg/Frameworks/ \;
+
+          FW_NAME=$(basename "$(find dist_pkg/Frameworks -maxdepth 1 -type d -name "DmGame*.framework" | head -n 1)")
+          TID=$(echo "$FW_NAME" | sed -E 's/^DmGame([0-9A-Fa-f]{16})\.framework$/\1/')
+          [ -z "$TID" ] && TID="unknown_tid"
+          mkdir -p "dist_pkg/games/$TID"
+
+          find build_out game_in -type d -name "msl" -exec cp -R {} "dist_pkg/games/$TID/" \;
+          find build_out game_in -type f -iname "*.img" -exec cp {} "dist_pkg/games/$TID/" \;
+          ls -laR dist_pkg
+
           7z a -mx0 -v1900m dist_pkg/NX2Apple_Hotload_Pack.7z dist_pkg/*
           PARTS=(dist_pkg/NX2Apple_Hotload_Pack.7z.*)
           shasum -a 256 "${PARTS[@]}" > dist_pkg/SHA256SUMS.txt
-          printf 'TAG=%s\nCOMMIT=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist_pkg/BUILD_COMPLETE.txt
-          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Framework + Game Data"
+          printf 'TAG=%s\nCOMMIT=%s\nTID=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$TID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist_pkg/BUILD_COMPLETE.txt
+
+          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Frameworks + games/$TID"
           gh release upload "$RELEASE_TAG" "${PARTS[@]}" dist_pkg/SHA256SUMS.txt --repo "$TARGET_REPO" --clobber
           gh release upload "$RELEASE_TAG" dist_pkg/BUILD_COMPLETE.txt --repo "$TARGET_REPO" --clobber
