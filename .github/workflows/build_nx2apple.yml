@@ -48,8 +48,8 @@ jobs:
             echo "done=false" >> "$GITHUB_OUTPUT"
           fi
 
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            IN_PROGRESS=$(gh run list --workflow build_nx2apple.yml --status in_progress --json databaseId --jq 'length')
+                    if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            IN_PROGRESS=$(gh run list --repo "${{ github.repository }}" --workflow build_nx2apple.yml --status in_progress --json databaseId --jq 'length')
             if [ "$IN_PROGRESS" -gt 1 ]; then
               echo "done=true" >> "$GITHUB_OUTPUT"
             fi
