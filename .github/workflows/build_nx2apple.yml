@@ -1,0 +1,94 @@
+name: Build NX2Apple Game
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 */2 * * *"
+concurrency:
+  group: nx2apple-build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 240
+    steps:
+      - name: Check lock and disk
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          # 若已有執行中任務，依靠 concurrency 排隊；若已完成則跳過
+          ASSETS=$(gh release view "${{ secrets.RELEASE_TAG }}" --repo "${{ secrets.TARGET_REPO }}" --json assets --jq '.assets[].name' 2>/dev/null || true)
+          echo "$ASSETS" | grep -Fxq "BUILD_COMPLETE.txt" && exit 0
+          xcrun simctl delete all || true
+          sudo rm -rf /Users/runner/hostedtoolcache/* /Users/runner/Library/Android/sdk || true
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Fetch game, DLC and keys
+        env:
+          BASE_URL: ${{ secrets.GAME_URL }}
+          UPD_URL: ${{ secrets.UPDATE_URL }}
+          KEYS_URL: ${{ secrets.KEYS_URL }}
+          ZIP_PASS: ${{ secrets.GAME_ZIP_PASS }}
+        run: |
+          set -euo pipefail
+          mkdir -p game_in
+          curl -fL "$BASE_URL" -o base.pkg
+          [ -n "${UPD_URL:-}" ] && curl -fL "$UPD_URL" -o upd.pkg
+          [ -n "${KEYS_URL:-}" ] && curl -fL "$KEYS_URL" -o prod.keys
+          7z x base.pkg -p"${ZIP_PASS:-}" -ogame_in/ || mv base.pkg game_in/
+          [ -f upd.pkg ] && (7z x upd.pkg -p"${ZIP_PASS:-}" -ogame_in/ || mv upd.pkg game_in/)
+      - name: Sync NX2Apple engine and restore cache
+        run: |
+          set -euo pipefail
+          XCODE_DIR="/Applications/Xcode_27.2.0.app"
+          [ -d "$XCODE_DIR" ] || XCODE_DIR="/Applications/Xcode_27.2.app"
+          sudo xcode-select -s "$XCODE_DIR/Contents/Developer"
+          xcodebuild -downloadComponent MetalToolchain
+          brew install cmake ninja p7zip xcodegen zstd glslang coreutils
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install -U pip lz4 "capstone>=5,<6" fonttools nsz zbic
+          "$RUNNER_TEMP/venv/bin/python" tools/engine.py sync
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: build_out
+          key: nx2apple-cache-${{ secrets.RELEASE_TAG }}-${{ github.sha }}
+          restore-keys: |
+            nx2apple-cache-${{ secrets.RELEASE_TAG }}-
+
+      - name: Build IPA and RomFS IMG
+        run: |
+          set -euo pipefail
+          mkdir -p build_out
+          KEYS_ARG=""
+          [ -s prod.keys ] && KEYS_ARG="--keys prod.keys"
+          "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py game_in \
+            $KEYS_ARG --romfs separate --gpu none -o build_out/Game_NX2Apple.ipa
+
+      - name: Save shader cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: build_out
+          key: nx2apple-cache-${{ secrets.RELEASE_TAG }}-${{ github.run_id }}
+
+      - name: Split IPA + IMG and upload to private Release
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
+          REPO: ${{ secrets.TARGET_REPO }}
+          TAG: ${{ secrets.RELEASE_TAG }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist_pkg
+          cp build_out/*.ipa dist_pkg/
+          find build_out -type f -iname "*.img" -exec cp {} dist_pkg/ \;
+          7z a -mx0 -v1900m dist_pkg/NX2Apple_Output.7z dist_pkg/*
+          PARTS=(dist_pkg/NX2Apple_Output.7z.*)
+          shasum -a 256 "${PARTS[@]}" > dist_pkg/SHA256SUMS.txt
+          echo "DONE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist_pkg/BUILD_COMPLETE.txt
+          gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 || gh release create "$TAG" --repo "$REPO" --title "NX2Apple Build ($TAG)" --notes "Private build"
+          gh release upload "$TAG" "${PARTS[@]}" dist_pkg/SHA256SUMS.txt --repo "$REPO" --clobber
+          gh release upload "$TAG" dist_pkg/BUILD_COMPLETE.txt --repo "$REPO" --clobber
+
