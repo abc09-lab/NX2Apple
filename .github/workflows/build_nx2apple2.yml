@@ -81,9 +81,9 @@ jobs:
           path: |
             game_in
             prod.keys
-          key: nx2apple-hotload-cache-${{ env.RELEASE_TAG }}-${{ github.sha }}
+          key: nx2apple-hotload-${{ env.RELEASE_TAG }}-${{ github.sha }}
           restore-keys: |
-            nx2apple-hotload-cache-${{ env.RELEASE_TAG }}-
+            nx2apple-hotload-${{ env.RELEASE_TAG }}-
       - name: Fetch game, DLC and keys
         if: steps.check_done.outputs.done != 'true'
         env:
@@ -189,7 +189,7 @@ jobs:
           path: |
             game_in
             prod.keys
-          key: nx2apple-hotload-cache-${{ env.RELEASE_TAG }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: nx2apple-hotload-${{ env.RELEASE_TAG }}-${{ github.sha }}
 
       - name: Save shader-only hotload cache (>= 9.5GB fallback)
         if: always() && steps.check_done.outputs.done != 'true' && steps.cache_size.outputs.mode == 'shader'
@@ -197,7 +197,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: game_in/*_build/shader
-          key: nx2apple-hotload-cache-${{ env.RELEASE_TAG }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: nx2apple-hotload-${{ env.RELEASE_TAG }}-${{ github.sha }}
 
       - name: Organize Frameworks + games/<TitleID> and upload
         if: steps.check_done.outputs.done != 'true'
