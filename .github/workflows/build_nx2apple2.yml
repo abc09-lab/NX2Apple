@@ -201,7 +201,7 @@ jobs:
           mkdir -p "dist_pkg/games/$TID"
 
           find build_out game_in -type d -name "msl" -exec cp -R {} "dist_pkg/games/$TID/" \;
-          find build_out game_in -type f -iname "*.img" -exec cp {} "dist_pkg/games/$TID/" \;
+          find game_in -path "*/extract/*" -type f -name "RomFS.img" -exec cp {} "dist_pkg/games/$TID/RomFS.img" \;
           ls -laR dist_pkg
 
           7z a -mx0 -v1900m dist_pkg/NX2Apple_Hotload_Pack.7z dist_pkg/*
