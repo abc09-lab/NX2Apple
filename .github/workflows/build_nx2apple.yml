@@ -95,7 +95,7 @@ jobs:
           KEYS_URL=$(printf '%s' "${KEYS_URL:-none}" | tr -d '[:space:]')
           ZIP_PASS=$(printf '%s' "${ZIP_PASS:-none}" | tr -d '\r\n')
 
-                    [ "$URL_1" = "none" ] || [ "$URL_1" = "NONE" ] && { echo "Dry run mode: skipping download"; exit 0; }
+          [ "$URL_1" = "none" ] || [ "$URL_1" = "NONE" ] && { echo "Dry run mode: skipping download"; exit 0; }
           { [ "$URL_2" = "none" ] || [ "$URL_2" = "NONE" ]; } && URL_2=""
           { [ "$DLC_URL" = "none" ] || [ "$DLC_URL" = "NONE" ]; } && DLC_URL=""
           { [ "$UPD_URL" = "none" ] || [ "$UPD_URL" = "NONE" ]; } && UPD_URL=""
