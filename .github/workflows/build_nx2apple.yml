@@ -1,8 +1,6 @@
 name: Build NX2Apple Game
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 */2 * * *"
 
 permissions:
   contents: read
