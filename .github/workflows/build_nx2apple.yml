@@ -79,7 +79,7 @@ jobs:
 
       - name: Fetch game, DLC and keys
         if: steps.check_done.outputs.done != 'true'
-        env:
+                env:
           URL_1: ${{ secrets.GAME_URL_1 }}
           URL_2: ${{ secrets.GAME_URL_2 }}
           DLC_URL: ${{ secrets.DLC_URL }}
@@ -88,13 +88,19 @@ jobs:
           ZIP_PASS: ${{ secrets.GAME_ZIP_PASS }}
         run: |
           set -euo pipefail
-          [ "${URL_1:-none}" = "none" ] && { echo "Dry run mode: skipping download"; exit 0; }
-          [ "${URL_2:-none}" = "none" ] && URL_2=""
-          [ "${DLC_URL:-none}" = "none" ] && DLC_URL=""
-          [ "${UPD_URL:-none}" = "none" ] && UPD_URL=""
-          [ "${KEYS_URL:-none}" = "none" ] && KEYS_URL=""
-          [ "${ZIP_PASS:-none}" = "none" ] && ZIP_PASS=""
+          URL_1=$(printf '%s' "${URL_1:-none}" | tr -d '[:space:]')
+          URL_2=$(printf '%s' "${URL_2:-none}" | tr -d '[:space:]')
+          DLC_URL=$(printf '%s' "${DLC_URL:-none}" | tr -d '[:space:]')
+          UPD_URL=$(printf '%s' "${UPD_URL:-none}" | tr -d '[:space:]')
+          KEYS_URL=$(printf '%s' "${KEYS_URL:-none}" | tr -d '[:space:]')
+          ZIP_PASS=$(printf '%s' "${ZIP_PASS:-none}" | tr -d '\r\n')
 
+          [ "${URL_1,,}" = "none" ] && { echo "Dry run mode: skipping download"; exit 0; }
+          [ "${URL_2,,}" = "none" ] && URL_2=""
+          [ "${DLC_URL,,}" = "none" ] && DLC_URL=""
+          [ "${UPD_URL,,}" = "none" ] && UPD_URL=""
+          [ "${KEYS_URL,,}" = "none" ] && KEYS_URL=""
+          [ "${ZIP_PASS,,}" = "none" ] && ZIP_PASS=""
           mkdir -p game_in
           if [ -n "$URL_2" ]; then
             curl -fL --retry 5 --retry-all-errors "$URL_1" -o base.z01
