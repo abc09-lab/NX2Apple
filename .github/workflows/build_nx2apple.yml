@@ -86,12 +86,15 @@ jobs:
           ZIP_PASS: ${{ secrets.GAME_ZIP_PASS }}
         run: |
           set -euo pipefail
+                    [ "${UPD_URL:-none}" = "none" ] && UPD_URL=""
+          [ "${KEYS_URL:-none}" = "none" ] && KEYS_URL=""
+          [ "${ZIP_PASS:-none}" = "none" ] && ZIP_PASS=""
           mkdir -p game_in
           curl -fL --retry 5 --retry-all-errors "$BASE_URL" -o base.pkg
           [ -n "${UPD_URL:-}" ] && curl -fL --retry 5 --retry-all-errors "$UPD_URL" -o upd.pkg
           [ -n "${KEYS_URL:-}" ] && curl -fL --retry 5 --retry-all-errors "$KEYS_URL" -o prod.keys
-                    7z x base.pkg -p"${ZIP_PASS:-}" -ogame_in/ || mv base.pkg game_in/
-          [ -f upd.pkg ] && (7z x upd.pkg -p"${ZIP_PASS:-}" -ogame_in/ || mv upd.pkg game_in/)
+                              7z x base.pkg ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y >/dev/null 2>&1 || mv base.pkg game_in/
+          [ -f upd.pkg ] && (7z x upd.pkg ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y >/dev/null 2>&1 || mv upd.pkg game_in/)
           rm -f base.pkg upd.pkg
 
       - name: Sync NX2Apple engine and restore cache
