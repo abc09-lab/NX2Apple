@@ -86,7 +86,7 @@ jobs:
           ZIP_PASS: ${{ secrets.GAME_ZIP_PASS }}
         run: |
           set -euo pipefail
-          [ "${GAME_URL:-none}" = "none" ] && { echo "Dry run mode: skipping game download & compile"; exit 0; }
+          [ "${BASE_URL:-none}" = "none" ] && { echo "Dry run mode: skipping game download & compile"; exit 0; }
                     [ "${UPD_URL:-none}" = "none" ] && UPD_URL=""
           [ "${KEYS_URL:-none}" = "none" ] && KEYS_URL=""
           [ "${ZIP_PASS:-none}" = "none" ] && ZIP_PASS=""
