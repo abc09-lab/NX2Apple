@@ -149,11 +149,11 @@ jobs:
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
-          mkdir -p build_out
+          mkdir -p build_out/shell_fw
           KEYS_ARG=""
-          [ -s prod.keys ] && KEYS_ARG="--keys prod.keys"          
-           "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py game_in \
-            $KEYS_ARG --romfs separate --gpu none --shell-framework build_out/shell_fw -o build_out/Game_Framework.ipa
+          [ -s prod.keys ] && KEYS_ARG="--keys prod.keys"
+          "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py game_in \
+            $KEYS_ARG --gpu none --shell-framework build_out/shell_fw -o build_out/Game_Framework.ipa
 
       - name: Save shader cache
         if: always() && steps.check_done.outputs.done != 'true'
@@ -163,20 +163,21 @@ jobs:
           path: game_in/*_build/shader
           key: nx2apple-cache-${{ env.RELEASE_TAG }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - name: Extract Framework + IMG and upload to private Release
+      - name: Extract Framework + Game Data and upload to private Release
         if: steps.check_done.outputs.done != 'true'
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p dist_pkg
-          find build_out game_in -type d -name "*.framework" -exec cp -R {} dist_pkg/ \;
+          cp -R build_out/shell_fw/* dist_pkg/ 2>/dev/null || true
+          find build_out game_in -type d \( -name "*.framework" -o -name "msl" \) -exec cp -R {} dist_pkg/ \;
           find build_out game_in -type f -iname "*.img" -exec cp {} dist_pkg/ \;
           ls -la dist_pkg
           7z a -mx0 -v1900m dist_pkg/NX2Apple_Hotload_Pack.7z dist_pkg/*
           PARTS=(dist_pkg/NX2Apple_Hotload_Pack.7z.*)
           shasum -a 256 "${PARTS[@]}" > dist_pkg/SHA256SUMS.txt
           printf 'TAG=%s\nCOMMIT=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist_pkg/BUILD_COMPLETE.txt
-          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Framework + IMG assets"
+          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Framework + Game Data"
           gh release upload "$RELEASE_TAG" "${PARTS[@]}" dist_pkg/SHA256SUMS.txt --repo "$TARGET_REPO" --clobber
           gh release upload "$RELEASE_TAG" dist_pkg/BUILD_COMPLETE.txt --repo "$TARGET_REPO" --clobber
