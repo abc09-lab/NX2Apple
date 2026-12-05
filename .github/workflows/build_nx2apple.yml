@@ -79,7 +79,7 @@ jobs:
 
       - name: Fetch game, DLC and keys
         if: steps.check_done.outputs.done != 'true'
-                env:
+        env:
           URL_1: ${{ secrets.GAME_URL_1 }}
           URL_2: ${{ secrets.GAME_URL_2 }}
           DLC_URL: ${{ secrets.DLC_URL }}
