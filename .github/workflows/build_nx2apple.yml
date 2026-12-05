@@ -74,16 +74,6 @@ jobs:
         if: steps.check_done.outputs.done != 'true'
         with:
           submodules: recursive
-
-      - uses: actions/cache/restore@v4
-        if: steps.check_done.outputs.done != 'true'
-        with:
-          path: |
-            game_in
-            prod.keys
-          key: nx2apple-ipa-${{ env.RELEASE_TAG }}-${{ github.sha }}
-          restore-keys: |
-            nx2apple-ipa-${{ env.RELEASE_TAG }}-
       - name: Fetch game, DLC and keys
         if: steps.check_done.outputs.done != 'true'
         env:
@@ -110,12 +100,6 @@ jobs:
           { [ "$ZIP_PASS" = "none" ] || [ "$ZIP_PASS" = "NONE" ]; } && ZIP_PASS=""
 
           mkdir -p game_in
-          if find game_in -maxdepth 2 -type f \( -iname "*.nsp" -o -iname "*.nup" -o -iname "*.xci" \) | grep -q .; then
-            echo "Cache hit: game files already restored, skipping download!"
-            ls -lh game_in
-            exit 0
-          fi
-
           if [ -n "$URL_2" ]; then
             curl -fL --retry 5 --retry-all-errors "$URL_1" -o base.z01
             curl -fL --retry 5 --retry-all-errors "$URL_2" -o base.zip
@@ -144,14 +128,43 @@ jobs:
           rm -f base.z01 base.zip base.pkg dlc.pkg upd.pkg
           ls -lh game_in
 
+      - name: Restore shared build tools cache
+        id: tools_cache
+        if: steps.check_done.outputs.done != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            /opt/homebrew/Cellar/cmake
+            /opt/homebrew/Cellar/ninja
+            /opt/homebrew/Cellar/p7zip
+            /opt/homebrew/Cellar/xcodegen
+            /opt/homebrew/Cellar/zstd
+            /opt/homebrew/Cellar/glslang
+            /opt/homebrew/Cellar/coreutils
+            ${{ runner.temp }}/venv
+          key: nx2apple-shared-tools-v1-${{ runner.arch }}
+
       - name: Sync NX2Apple engine
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
-          brew install cmake ninja p7zip xcodegen zstd glslang coreutils
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install -U pip lz4 "capstone>=5,<6" fonttools nsz zbic
+          if [ "${{ steps.tools_cache.outputs.cache-hit }}" != "true" ]; then
+            brew install cmake ninja p7zip xcodegen zstd glslang coreutils
+            python3 -m venv "$RUNNER_TEMP/venv"
+            "$RUNNER_TEMP/venv/bin/python" -m pip install -U pip lz4 "capstone>=5,<6" fonttools nsz zbic
+          else
+            brew link --overwrite cmake ninja p7zip xcodegen zstd glslang coreutils 2>/dev/null || true
+          fi
           "$RUNNER_TEMP/venv/bin/python" tools/engine.py sync
+
+      - name: Restore game shader cache
+        if: steps.check_done.outputs.done != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: game_in/*_build/shader
+          key: nx2apple-ipa-${{ env.RELEASE_TAG }}-${{ github.sha }}
+          restore-keys: |
+            nx2apple-ipa-${{ env.RELEASE_TAG }}-
 
       - name: Build IPA and RomFS IMG
         if: steps.check_done.outputs.done != 'true'
@@ -163,35 +176,8 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py game_in \
             $KEYS_ARG --romfs separate --gpu none -o build_out/Game_NX2Apple.ipa
 
-      - name: Check cache size before saving
-        id: cache_size
+      - name: Save game shader cache (Highest priority)
         if: always() && steps.check_done.outputs.done != 'true'
-        run: |
-          set -euo pipefail
-          find game_in -maxdepth 2 -mindepth 2 -path "*_build/*" ! -name "shader" -exec rm -rf {} + 2>/dev/null || true
-          TOTAL_MB=$(du -sm game_in 2>/dev/null | awk '{print $1}' || echo 0)
-          SHADER_MB=$(du -sm game_in/*_build/shader 2>/dev/null | awk '{sum+=$1} END {print sum+0}')
-          echo "Total (game + shader): ${TOTAL_MB} MB | Shader only: ${SHADER_MB} MB"
-          if [ "$TOTAL_MB" -gt 0 ] && [ "$TOTAL_MB" -lt 9500 ]; then
-            echo "mode=full" >> "$GITHUB_OUTPUT"
-          elif [ "$SHADER_MB" -gt 0 ] && [ "$SHADER_MB" -lt 9500 ]; then
-            echo "mode=shader" >> "$GITHUB_OUTPUT"
-          else
-            echo "mode=none" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Save full IPA cache (< 9.5GB)
-        if: always() && steps.check_done.outputs.done != 'true' && steps.cache_size.outputs.mode == 'full'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            game_in
-            prod.keys
-          key: nx2apple-ipa-${{ env.RELEASE_TAG }}-${{ github.sha }}
-
-      - name: Save shader-only IPA cache (>= 9.5GB fallback)
-        if: always() && steps.check_done.outputs.done != 'true' && steps.cache_size.outputs.mode == 'shader'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
