@@ -101,6 +101,7 @@ jobs:
           { [ "$UPD_URL" = "none" ] || [ "$UPD_URL" = "NONE" ]; } && UPD_URL=""
           { [ "$KEYS_URL" = "none" ] || [ "$KEYS_URL" = "NONE" ]; } && KEYS_URL=""
           { [ "$ZIP_PASS" = "none" ] || [ "$ZIP_PASS" = "NONE" ]; } && ZIP_PASS=""
+          mkdir -p game_in
           if [ -n "$URL_2" ]; then
             curl -fL --retry 5 --retry-all-errors "$URL_1" -o base.z01
             curl -fL --retry 5 --retry-all-errors "$URL_2" -o base.zip
@@ -114,11 +115,12 @@ jobs:
 
           if [ -f base.zip ]; then
             7z x base.zip ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y
-          else
-            7z x base.pkg ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y >/dev/null 2>&1 || mv base.pkg game_in/
+          elif [ -f base.pkg ]; then
+            7z x base.pkg ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y >/dev/null 2>&1 || true
+            [ -z "$(ls -A game_in)" ] && mv base.pkg game_in/
           fi
-          [ -f dlc.pkg ] && (7z x dlc.pkg ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y >/dev/null 2>&1 || mv dlc.pkg game_in/)
-          [ -f upd.pkg ] && (7z x upd.pkg ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y >/dev/null 2>&1 || mv upd.pkg game_in/)
+          [ -f dlc.pkg ] && { 7z x dlc.pkg ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y >/dev/null 2>&1 || mv dlc.pkg game_in/; }
+          [ -f upd.pkg ] && { 7z x upd.pkg ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y >/dev/null 2>&1 || mv upd.pkg game_in/; }
           rm -f base.z01 base.zip base.pkg dlc.pkg upd.pkg
 
       - name: Sync NX2Apple engine and restore cache
