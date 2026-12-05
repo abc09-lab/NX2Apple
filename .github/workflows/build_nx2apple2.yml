@@ -153,7 +153,7 @@ jobs:
           KEYS_ARG=""
           [ -s prod.keys ] && KEYS_ARG="--keys prod.keys"
           "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py game_in \
-            $KEYS_ARG --romfs separate --gpu none -o build_out/Game_NX2Apple.ipa
+            $KEYS_ARG --romfs separate --gpu none --shell-framework -o build_out/Game_Framework
 
       - name: Save shader cache
         if: always() && steps.check_done.outputs.done != 'true'
@@ -169,10 +169,10 @@ jobs:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-          mkdir -p dist_pkg unzip_ipa
-          unzip -q build_out/Game_NX2Apple.ipa -d unzip_ipa
-          find unzip_ipa -type d -name "*.framework" -exec cp -R {} dist_pkg/ \;
-          find build_out game_in unzip_ipa -type f -iname "*.img" -exec cp {} dist_pkg/ \;
+          mkdir -p dist_pkg
+          find build_out game_in -type d -name "*.framework" -exec cp -R {} dist_pkg/ \;
+          find build_out game_in -type f -iname "*.img" -exec cp {} dist_pkg/ \;
+          ls -la dist_pkg
           7z a -mx0 -v1900m dist_pkg/NX2Apple_Hotload_Pack.7z dist_pkg/*
           PARTS=(dist_pkg/NX2Apple_Hotload_Pack.7z.*)
           shasum -a 256 "${PARTS[@]}" > dist_pkg/SHA256SUMS.txt
