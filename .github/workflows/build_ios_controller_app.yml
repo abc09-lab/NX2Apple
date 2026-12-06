@@ -27,7 +27,7 @@ jobs:
             bundleIdPrefix: com.nx2apple
           packages:
             TweetNacl:
-              url: https://github.com
+              url: https://github.com/bitmark-inc/tweetnacl-swiftwrap.git
               from: 1.0.2
           targets:
             NX2CloudBuilder:
