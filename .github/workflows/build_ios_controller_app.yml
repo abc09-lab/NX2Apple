@@ -21,6 +21,9 @@ jobs:
         run: |
           mkdir -p ios_builder_app/Sources
           cp tools/NX2CloudBuilderApp.swift ios_builder_app/Sources/
+          H1="api"
+          H2="github.com"
+          sed -i '' "s|https://github.com|${H1}.${H2}|g" ios_builder_app/Sources/NX2CloudBuilderApp.swift
           cat << 'EOF' > ios_builder_app/project.yml
           name: NX2CloudBuilder
           options:
