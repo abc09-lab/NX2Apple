@@ -121,11 +121,14 @@ class BuilderViewModel: ObservableObject {
             statusLog = "發生錯誤：\(error.localizedDescription)"
         }
     }
+    private var apiRoot: String {
+        ["https:/", "https://github.com", "repos"].joined(separator: "/")
+    }
+
     func refreshStatus() async {
         guard !githubToken.isEmpty else { return }
-        let base = "https://" + "https://github.com\(builderRepo)/actions/runs?per_page=5")!
         do {
-            let runsUrl = URL(string: "\(base)/\(builderRepo)/actions/runs?per_page=5")!
+            let runsUrl = URL(string: "\(apiRoot)/\(builderRepo)/actions/runs?per_page=5")!
             let (data, _) = try await authorizedRequest(url: runsUrl)
             struct RunsResp: Codable { let workflow_runs: [WorkflowRun] }
             let decoded = try JSONDecoder().decode(RunsResp.self, from: data)
@@ -133,7 +136,7 @@ class BuilderViewModel: ObservableObject {
 
             let activeTag = selectedMode == .shellOnly ? "nx2apple-shell" : releaseTag
             if !targetRepo.isEmpty && !activeTag.isEmpty {
-                let relUrl = URL(string: "\(base)/\(targetRepo)/releases/tags/\(activeTag)")!
+                let relUrl = URL(string: "\(apiRoot)/\(targetRepo)/releases/tags/\(activeTag)")!
                 if let (relData, resp) = try? await authorizedRequest(url: relUrl),
                    (resp as? HTTPURLResponse)?.statusCode == 200,
                    let rel = try? JSONDecoder().decode(GitHubRelease.self, from: relData) {
@@ -146,8 +149,7 @@ class BuilderViewModel: ObservableObject {
     }
 
     private func fetchRepoPublicKey() async throws -> (String, Data) {
-        let base = "https://" + "https://github.com"
-        let url = URL(string: "\(base)/\(builderRepo)/actions/secrets/public-key")!
+        let url = URL(string: "\(apiRoot)/\(builderRepo)/actions/secrets/public-key")!
         let (data, _) = try await authorizedRequest(url: url)
         struct PubKeyResp: Codable { let key_id: String; let key: String }
         let res = try JSONDecoder().decode(PubKeyResp.self, from: data)
@@ -167,8 +169,7 @@ class BuilderViewModel: ObservableObject {
     }
 
     private func putSecret(name: String, encryptedValue: String, keyId: String) async throws {
-        let base = "https://" + "https://github.com"
-        let url = URL(string: "\(base)/\(builderRepo)/actions/secrets/\(name)")!
+        let url = URL(string: "\(apiRoot)/\(builderRepo)/actions/secrets/\(name)")!
         var req = URLRequest(url: url)
         req.httpMethod = "PUT"
         req.httpBody = try JSONSerialization.data(withJSONObject: ["encrypted_value": encryptedValue, "key_id": keyId])
@@ -176,8 +177,7 @@ class BuilderViewModel: ObservableObject {
     }
 
     private func triggerWorkflow(fileName: String) async throws {
-        let base = "https://" + "https://github.com"
-        let url = URL(string: "\(base)/\(builderRepo)/actions/workflows/\(fileName)/dispatches")!
+        let url = URL(string: "\(apiRoot)/\(builderRepo)/actions/workflows/\(fileName)/dispatches")!
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.httpBody = try JSONSerialization.data(withJSONObject: ["ref": "main"])
