@@ -185,7 +185,7 @@ jobs:
           path: game_in/*_build/shader
           key: nx2apple-hotload-${{ env.RELEASE_TAG }}-${{ github.sha }}
 
-            - name: Package Shared Shell Framework + Merged IMG and upload
+      - name: Package Shared Shell Framework + Merged IMG and upload
         if: steps.check_done.outputs.done != 'true'
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
