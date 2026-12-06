@@ -68,29 +68,22 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build_shell
-          echo "=== 1. 檢查 build_ipa_from_nsp.py 所有 shell 相關參數 ==="
-          "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py --help | grep -i -C 2 "shell" || true
+          # 確保虛擬環境的 python 優先在 PATH 中，並查看官方腳本說明
+          export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+          "$RUNNER_TEMP/venv/bin/python" tools/build_shell_template.py --help || true
+          cat frontend-ios/Shell/build_shell.sh || true
 
-          echo "=== 2. 搜尋倉庫內宿主 App Xcode 專案與打包腳本 ==="
-          find . -maxdepth 3 \( -name "*.xcodeproj" -o -name "*.xcworkspace" -o -name "*shell*" \) -not -path "./.git/*" || true
-
-          # 自動匹配 --shell-host / --shell-only / --host-only 等純殼參數
-          FLAG=$("$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py --help | grep -oE -- "--(shell-host|shell-only|shell-ipa|host-only|no-game)" | head -n 1 || true)
-          if [ -n "$FLAG" ]; then
-            echo "使用官方純殼參數: $FLAG"
-            "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py "$FLAG" --gpu none -o build_shell/NX2Apple_Shell.ipa
+          # 直接執行官方純淨共享殼編譯腳本
+          if [ -f tools/build_shell_template.py ]; then
+            "$RUNNER_TEMP/venv/bin/python" tools/build_shell_template.py -o build_shell/NX2Apple_Shell.ipa || bash frontend-ios/Shell/build_shell.sh
           else
-            # 若無單獨 CLI 參數，直接編譯 engine 內建的 iOS 共享殼主專案
-            PROJ=$(find engine ios frontend -maxdepth 3 -name "*.xcodeproj" | head -n 1 || true)
-            if [ -n "$PROJ" ]; then
-              echo "編譯宿主 Xcode 專案: $PROJ"
-              SCHEME=$(xcodebuild -project "$PROJ" -list -json | "$RUNNER_TEMP/venv/bin/python" -c "import sys,json; s=json.load(sys.stdin)['project']['schemes']; print(next((x for x in s if 'Shell' in x or 'NX2' in x or 'iOS' in x), s[0]))")
-              xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build_shell/dd CODE_SIGNING_ALLOWED=NO
-              APP_PATH=$(find build_shell/dd -name "*.app" -type d | head -n 1)
-              mkdir -p build_shell/Payload
-              cp -R "$APP_PATH" build_shell/Payload/
-              (cd build_shell && zip -qr NX2Apple_Shell.ipa Payload)
-            fi
+            bash frontend-ios/Shell/build_shell.sh
+          fi
+
+          # 若腳本輸出在其他目錄，自動搜尋並複製到 build_shell/NX2Apple_Shell.ipa
+          if [ ! -f build_shell/NX2Apple_Shell.ipa ]; then
+            FOUND_IPA=$(find . -maxdepth 4 -name "*.ipa" -not -path "./.git/*" | head -n 1 || true)
+            [ -n "$FOUND_IPA" ] && cp "$FOUND_IPA" build_shell/NX2Apple_Shell.ipa
           fi
           ls -lh build_shell
 
