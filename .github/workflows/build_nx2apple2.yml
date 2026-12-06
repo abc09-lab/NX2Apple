@@ -191,7 +191,7 @@ jobs:
           path: game_in/*_build/shader
           key: nx2apple-hotload-${{ env.RELEASE_TAG }}-${{ github.sha }}
 
-      - name: Invoke Official ARM64 Trailer Merger and Upload
+      - name: Build Shared Shell Framework + DMMSLTR1 Merged IMG and Upload
         if: steps.check_done.outputs.done != 'true'
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
@@ -200,33 +200,71 @@ jobs:
           mkdir -p dist_pkg/Frameworks dist_pkg/games
           find build_out game_in -type d -name "DmGame*.framework" -exec cp -R {} dist_pkg/Frameworks/ \;
 
-          echo "=== 搜尋全倉庫 trailer nvn / 著色器拼接邏輯 ==="
-          grep -rnE "trailer nvn|\.img\.id|\.titleid" frontend tools engine "$RUNNER_TEMP/nx2apple_arm64" 2>/dev/null || true
-
           "$RUNNER_TEMP/venv/bin/python" - << 'EOF'
-          import os, re, sys, json, glob, shutil, pathlib
-
-          arm_root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "nx2apple_arm64"
-          for z in arm_root.rglob("*.zip"):
-              print("發現內嵌壓縮包:", z)
+          import os, re, json, glob, struct, shutil, pathlib
 
           fw_path = pathlib.Path(glob.glob("dist_pkg/Frameworks/DmGame*.framework")[0])
           manifest = json.loads((fw_path / "game.manifest.json").read_text(encoding="utf-8"))
-          tid = manifest.get("title_id") or manifest.get("titleId") or re.sub(r"^DmGame([0-9A-Fa-f]{16})\.framework$", r"\1", fw_path.name)
+          tid = (manifest.get("title_id") or manifest.get("titleId") or re.sub(r"^DmGame([0-9A-Fa-f]{16})\.framework$", r"\1", fw_path.name)).upper()
           raw_name = manifest.get("name") or manifest.get("title") or tid
           safe_name = re.sub(r"\s+", " ", re.sub(r'[\\/:*?"<>|]+', " ", raw_name)).strip()
 
           romfs_path = pathlib.Path(glob.glob("game_in/*_build/extract/*/RomFS.img")[0])
-          shader_list = glob.glob("game_in/*_build/shader/ios/b-*")
-          shader_path = pathlib.Path(shader_list[0]) if shader_list else None
+          # 尋找編譯好的 iOS 著色器映像檔（排除 .key 檔，取實際二進制庫）
+          shader_candidates = [
+              p for p in glob.glob("game_in/*_build/shader/ios/*")
+              if os.path.isfile(p) and not p.endswith(".key") and os.path.getsize(p) > 1024
+          ]
+          if not shader_candidates:
+              shader_candidates = [
+                  p for p in glob.glob("game_in/*_build/**/*.img", recursive=True)
+                  if os.path.basename(p).startswith("b-") and os.path.getsize(p) > 1024
+              ]
+          if not shader_candidates:
+              raise RuntimeError("找不到 iOS 著色器庫檔案 (b-*)")
+          shader_path = pathlib.Path(shader_candidates[0])
+          chain_name = shader_path.stem if shader_path.suffix else shader_path.name
+          chain_bytes = chain_name.encode("utf-8")[:24]
 
           game_out_dir = pathlib.Path("dist_pkg/games") / safe_name
           game_out_dir.mkdir(parents=True, exist_ok=True)
           out_img = game_out_dir / f"{safe_name}.img"
 
+          print(f"正在生成共享殼合併映像: {out_img}")
+          print(f"基底 RomFS: {romfs_path} ({romfs_path.stat().st_size} bytes)")
+          print(f"著色器庫: {shader_path} ({shader_path.stat().st_size} bytes), chain={chain_name}")
+
+          # 1. 複製原始 RomFS.img
           shutil.copy2(romfs_path, out_img)
+          base_end = out_img.stat().st_size
+          msl_offset = (base_end + 16_383) & ~16_383
+          msl_size = shader_path.stat().st_size
+
+          # 2. 按照 NXCore/RomfsTrailerPipelineTests.swift 官方規格追加 16KB 對齊 + 著色器 + 8B 對齊 + 64B DMMSLTR1 Footer
+          with open(out_img, "r+b") as fout, open(shader_path, "rb") as fsh:
+              fout.seek(base_end)
+              if msl_offset > base_end:
+                  fout.write(b"\x00" * (msl_offset - base_end))
+              shutil.copyfileobj(fsh, fout, length=8 * 1024 * 1024)
+              raw_end = fout.tell()
+              aligned_footer = (raw_end + 7) & ~7
+              if aligned_footer > raw_end:
+                  fout.write(b"\x00" * (aligned_footer - raw_end))
+
+              footer = bytearray(64)
+              footer[0:8] = b"DMMSLTR1"
+              struct.pack_into("<I", footer, 8, 1)           # version = 1
+              footer[12] = 1                                  # gfxAPI = 1 (Metal)
+              footer[13] = 0                                  # flags = 0
+              struct.pack_into("<H", footer, 14, len(chain_bytes))
+              struct.pack_into("<Q", footer, 16, base_end)
+              struct.pack_into("<Q", footer, 24, msl_offset)
+              struct.pack_into("<Q", footer, 32, msl_size)
+              footer[40:40 + len(chain_bytes)] = chain_bytes
+              fout.write(footer)
+
           (game_out_dir / ".titleid").write_text(f"{tid}\n", encoding="utf-8")
-          print("RomFS:", romfs_path, "| Shader dir:", shader_path)
+          print(f"合併完成！最終檔案大小: {out_img.stat().st_size} bytes")
           EOF
 
           ls -lhR dist_pkg
@@ -235,6 +273,6 @@ jobs:
           shasum -a 256 "${PARTS[@]}" > dist_pkg/SHA256SUMS.txt
           printf 'TAG=%s\nCOMMIT=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist_pkg/BUILD_COMPLETE.txt
 
-          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Official ARM64 Framework + Game IMG"
+          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Shared Shell Framework + DMMSLTR1 Merged IMG"
           gh release upload "$RELEASE_TAG" "${PARTS[@]}" dist_pkg/SHA256SUMS.txt --repo "$TARGET_REPO" --clobber
           gh release upload "$RELEASE_TAG" dist_pkg/BUILD_COMPLETE.txt --repo "$TARGET_REPO" --clobber
