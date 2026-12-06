@@ -123,8 +123,9 @@ class BuilderViewModel: ObservableObject {
     }
     func refreshStatus() async {
         guard !githubToken.isEmpty else { return }
+        let base = "https://" + "https://github.com"
         do {
-            let runsUrl = URL(string: "https://github.com")!
+            let runsUrl = URL(string: "\(base)/\(builderRepo)/actions/runs?per_page=5")!
             let (data, _) = try await authorizedRequest(url: runsUrl)
             struct RunsResp: Codable { let workflow_runs: [WorkflowRun] }
             let decoded = try JSONDecoder().decode(RunsResp.self, from: data)
@@ -132,7 +133,7 @@ class BuilderViewModel: ObservableObject {
 
             let activeTag = selectedMode == .shellOnly ? "nx2apple-shell" : releaseTag
             if !targetRepo.isEmpty && !activeTag.isEmpty {
-                let relUrl = URL(string: "https://github.com")!
+                let relUrl = URL(string: "\(base)/\(targetRepo)/releases/tags/\(activeTag)")!
                 if let (relData, resp) = try? await authorizedRequest(url: relUrl),
                    (resp as? HTTPURLResponse)?.statusCode == 200,
                    let rel = try? JSONDecoder().decode(GitHubRelease.self, from: relData) {
@@ -145,7 +146,8 @@ class BuilderViewModel: ObservableObject {
     }
 
     private func fetchRepoPublicKey() async throws -> (String, Data) {
-        let url = URL(string: "https://github.com")!
+        let base = "https://" + "https://github.com"
+        let url = URL(string: "\(base)/\(builderRepo)/actions/secrets/public-key")!
         let (data, _) = try await authorizedRequest(url: url)
         struct PubKeyResp: Codable { let key_id: String; let key: String }
         let res = try JSONDecoder().decode(PubKeyResp.self, from: data)
@@ -165,7 +167,8 @@ class BuilderViewModel: ObservableObject {
     }
 
     private func putSecret(name: String, encryptedValue: String, keyId: String) async throws {
-        let url = URL(string: "https://github.com")!
+        let base = "https://" + "https://github.com"
+        let url = URL(string: "\(base)/\(builderRepo)/actions/secrets/\(name)")!
         var req = URLRequest(url: url)
         req.httpMethod = "PUT"
         req.httpBody = try JSONSerialization.data(withJSONObject: ["encrypted_value": encryptedValue, "key_id": keyId])
@@ -173,7 +176,8 @@ class BuilderViewModel: ObservableObject {
     }
 
     private func triggerWorkflow(fileName: String) async throws {
-        let url = URL(string: "https://github.com")!
+        let base = "https://" + "https://github.com"
+        let url = URL(string: "\(base)/\(builderRepo)/actions/workflows/\(fileName)/dispatches")!
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.httpBody = try JSONSerialization.data(withJSONObject: ["ref": "main"])
@@ -197,19 +201,20 @@ class BuilderViewModel: ObservableObject {
         return (data, resp)
     }
 }
-
 enum Blake2b192 {
     private static let iv: [UInt64] = [
         0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
         0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179
     ]
-    private static let sigma: [[Int]] = [, [14,10,4,8,9,15,13,6,1,12,0,2,11,7,5,3],
-, [7,9,3,1,13,12,11,14,2,6,5,10,4,0,15,8],
-, [2,12,6,10,0,11,8,3,4,13,7,5,15,14,1,9],
-, [13,11,7,14,12,1,3,9,5,0,15,4,8,6,2,10],
-, [10,2,8,4,7,6,1,5,15,11,9,14,3,12,13,0],
-, [14,10,4,8,9,15,13,6,1,12,0,2,11,7,5,3]
-    ]
+    private static let sigmaHex = "000102030405060708090a0b0c0d0e0f0e0a0408090f0d06010c00020b0705030b080c0005020f0d0a0e030607010904070903010d0c0b0e0206050a04000f080900050702040a0f0e010b0c0608030d020c060a000b0803040d07050f0e01090c05010f0e0d040a000706030902080b0d0b070e0c01030905000f040806020a060f0e090b0300080c020d0701040a050a020804070601050f0b090e030c0d00000102030405060708090a0b0c0d0e0f0e0a0408090f0d06010c00020b070503"
+
+    private static func sigmaRow(_ r: Int) -> [Int] {
+        let chars = Array(sigmaHex)
+        return (0..<16).map { i in
+            let idx = (r * 16 + i) * 2
+            return Int(String(chars[idx...idx+1]), radix: 16)!
+        }
+    }
 
     static func hash(_ input: Data) -> Data {
         var h = iv
@@ -239,7 +244,7 @@ enum Blake2b192 {
                 v[c] = v[c] &+ v[d];      v[b] = ((v[b] ^ v[c]) >> 63) | ((v[b] ^ v[c]) << 1)
             }
             for r in 0..<12 {
-                let s = sigma[r]
+                let s = sigmaRow(r)
                 g(0,4,8,12,m[s[0]],m[s[1]]); g(1,5,9,13,m[s[2]],m[s[3]])
                 g(2,6,10,14,m[s[4]],m[s[5]]); g(3,7,11,15,m[s[6]],m[s[7]])
                 g(0,5,10,15,m[s[8]],m[s[9]]); g(1,6,11,12,m[s[10]],m[s[11]])
@@ -312,4 +317,41 @@ struct ContentView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(run.name ?? "Workflow Run").font(.subheadline).bold()
                             Text("狀態: \(run.status) | 結果: \(run.conclusion ?? "進行中")")
-    
+                                .font(.caption)
+                                .foregroundStyle(run.conclusion == "success" ? .green : .orange)
+                        }
+                    }
+                    ForEach(vm.latestAssets) { asset in
+                        Link(destination: URL(string: asset.browser_download_url)!) {
+                            HStack {
+                                Image(systemName: "arrow.down.circle.fill")
+                                Text(asset.name)
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(asset.size), countStyle: .file))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("NX2 雲端一鍵構建器")
+            .task { await vm.refreshStatus() }
+        }
+    }
+}
+
+enum KeychainHelper {
+    static func save(key: String, value: String) {
+        let data = Data(value.utf8)
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key]
+        SecItemDelete(query as CFDictionary)
+        let attrs: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecValueData as String: data]
+        SecItemAdd(attrs as CFDictionary, nil)
+    }
+    static func load(key: String) -> String? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+}
