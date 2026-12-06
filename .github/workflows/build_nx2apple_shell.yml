@@ -68,23 +68,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build_shell
-          # 確保虛擬環境的 python 優先在 PATH 中，並查看官方腳本說明
           export PATH="$RUNNER_TEMP/venv/bin:$PATH"
-          "$RUNNER_TEMP/venv/bin/python" tools/build_shell_template.py --help || true
-          cat frontend-ios/Shell/build_shell.sh || true
-
-          # 直接執行官方純淨共享殼編譯腳本
-          if [ -f tools/build_shell_template.py ]; then
-            "$RUNNER_TEMP/venv/bin/python" tools/build_shell_template.py -o build_shell/NX2Apple_Shell.ipa || bash frontend-ios/Shell/build_shell.sh
-          else
-            bash frontend-ios/Shell/build_shell.sh
-          fi
-
-          # 若腳本輸出在其他目錄，自動搜尋並複製到 build_shell/NX2Apple_Shell.ipa
-          if [ ! -f build_shell/NX2Apple_Shell.ipa ]; then
-            FOUND_IPA=$(find . -maxdepth 4 -name "*.ipa" -not -path "./.git/*" | head -n 1 || true)
-            [ -n "$FOUND_IPA" ] && cp "$FOUND_IPA" build_shell/NX2Apple_Shell.ipa
-          fi
+          # 使用官方正確參數 --out 構建純淨共享殼主程式
+          "$RUNNER_TEMP/venv/bin/python" tools/build_shell_template.py --engine engine --out build_shell/NX2Apple_Shell.ipa
           ls -lh build_shell
 
       - name: Upload Shell IPA to Private Release
