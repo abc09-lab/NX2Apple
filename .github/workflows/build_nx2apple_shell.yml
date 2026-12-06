@@ -1,0 +1,79 @@
+name: Build NX2Apple Shared Shell App
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nx2apple-shell-build
+  cancel-in-progress: false
+
+jobs:
+  build-shell:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      TARGET_REPO: ${{ secrets.TARGET_REPO }}
+      GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
+
+    steps:
+      - name: Select Xcode 27.2
+        run: |
+          set -euo pipefail
+          XCODE_DIR="/Applications/Xcode_27.2.0.app"
+          [ -d "$XCODE_DIR" ] || XCODE_DIR="/Applications/Xcode_27.2.app"
+          sudo xcode-select -s "$XCODE_DIR/Contents/Developer"
+          xcodebuild -version | grep -q "Xcode 27.2"
+          xcodebuild -downloadComponent MetalToolchain
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          xcrun simctl delete all || true
+          sudo rm -rf /Users/runner/hostedtoolcache/* /Users/runner/Library/Android/sdk || true
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Restore shared build tools cache
+        id: tools_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /opt/homebrew/Cellar/cmake
+            /opt/homebrew/Cellar/ninja
+            /opt/homebrew/Cellar/p7zip
+            /opt/homebrew/Cellar/xcodegen
+            /opt/homebrew/Cellar/zstd
+            /opt/homebrew/Cellar/glslang
+            /opt/homebrew/Cellar/coreutils
+            ${{ runner.temp }}/venv
+          key: nx2apple-shared-tools-v1-${{ runner.arch }}
+
+      - name: Sync NX2Apple engine
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.tools_cache.outputs.cache-hit }}" != "true" ]; then
+            brew install cmake ninja p7zip xcodegen zstd glslang coreutils
+            python3 -m venv "$RUNNER_TEMP/venv"
+            "$RUNNER_TEMP/venv/bin/python" -m pip install -U pip lz4 "capstone>=5,<6" fonttools nsz zbic
+          else
+            brew link --overwrite cmake ninja p7zip xcodegen zstd glslang coreutils 2>/dev/null || true
+          fi
+          "$RUNNER_TEMP/venv/bin/python" tools/engine.py sync
+
+      - name: Build Shared Shell IPA (No Game Bundled)
+        run: |
+          set -euo pipefail
+          mkdir -p build_shell empty_in
+          "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py empty_in \
+            --shell --gpu none -o build_shell/NX2Apple_Shell.ipa
+          ls -lh build_shell
+
+      - name: Upload Shell IPA to Private Release
+        run: |
+          set -euo pipefail
+          gh release view "nx2apple-shell" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "nx2apple-shell" --repo "$TARGET_REPO" --title "NX2Apple Shared Shell App" --notes "Clean Shared Shell IPA for Hotload"
+          gh release upload "nx2apple-shell" build_shell/NX2Apple_Shell.ipa --repo "$TARGET_REPO" --clobber
