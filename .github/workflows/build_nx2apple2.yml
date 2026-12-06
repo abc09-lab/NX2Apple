@@ -185,7 +185,7 @@ jobs:
           path: game_in/*_build/shader
           key: nx2apple-hotload-${{ env.RELEASE_TAG }}-${{ github.sha }}
 
-      - name: Package Shared Shell Framework + Merged IMG and upload
+      - name: Collect generated Framework + Game IMG and upload
         if: steps.check_done.outputs.done != 'true'
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
@@ -193,87 +193,18 @@ jobs:
           set -euo pipefail
           mkdir -p dist_pkg/Frameworks dist_pkg/games
 
-          # 1. 複製編譯好嘅遊戲專屬 .framework
-          cp -R build_out/shell_fw/* dist_pkg/Frameworks/ 2>/dev/null || true
+          # 1. 直接找出編譯腳本已生成的遊戲專屬 .framework
           find build_out game_in -type d -name "DmGame*.framework" -exec cp -R {} dist_pkg/Frameworks/ \;
 
-          # 2. 自動搜尋倉庫內建負責寫入 "trailer nvn" 嘅函數並執行合併
-          "$RUNNER_TEMP/venv/bin/python" - << 'EOF'
-          import os, re, json, glob, shutil, pathlib, inspect, importlib.util
+          # 2. 直接找出編譯腳本已生成的完整遊戲 .img（排除中間產物 b-*.img）
+          find build_out game_in -type f -iname "*.img" ! -iname "b-*.img" -exec cp {} dist_pkg/games/ \;
 
-          fw_dirs = glob.glob("dist_pkg/Frameworks/DmGame*.framework")
-          if not fw_dirs:
-              raise RuntimeError("找不到 DmGame*.framework")
-          fw_path = pathlib.Path(fw_dirs[0])
-          manifest = json.loads((fw_path / "game.manifest.json").read_text(encoding="utf-8"))
-          tid = manifest.get("title_id") or manifest.get("titleId") or re.sub(r"^DmGame([0-9A-Fa-f]{16})\.framework$", r"\1", fw_path.name)
-          raw_name = manifest.get("name") or manifest.get("title") or tid
-          safe_name = re.sub(r'[\\/:*?"<>|]+', " ", raw_name).strip()
-          safe_name = re.sub(r"\s+", " ", safe_name)
-
-          romfs_list = glob.glob("game_in/*_build/extract/*/RomFS.img")
-          shader_list = glob.glob("game_in/*_build/shader/ios/b-*")
-          if not romfs_list:
-              raise RuntimeError("找不到 extract/ 內的 RomFS.img")
-          romfs_path = pathlib.Path(romfs_list[0])
-          shader_path = pathlib.Path(shader_list[0]) if shader_list else None
-
-          game_out_dir = pathlib.Path("dist_pkg/games") / safe_name
-          game_out_dir.mkdir(parents=True, exist_ok=True)
-          out_img = game_out_dir / f"{safe_name}.img"
-
-          # 自動喺倉庫搜尋印出 "trailer nvn" 嘅內建函數
-          helper_fn = None
-          for root in ("frontend", "tools", "engine"):
-              for py_file in pathlib.Path(root).rglob("*.py") if pathlib.Path(root).exists() else []:
-                  txt = py_file.read_text(encoding="utf-8", errors="ignore")
-                  if "trailer nvn" in txt:
-                      print(f"找到 trailer 打包腳本: {py_file}")
-                      spec = importlib.util.spec_from_file_location("nx_pkg_mod", py_file)
-                      mod = importlib.util.module_from_spec(spec)
-                      try:
-                          spec.loader.exec_module(mod)
-                          for attr_name in dir(mod):
-                              obj = getattr(mod, attr_name)
-                              if callable(obj) and "trailer nvn" in inspect.getsource(obj):
-                                  helper_fn = (py_file, attr_name, obj, inspect.signature(obj))
-                                  break
-                      except Exception as e:
-                          print(f"載入模組 {py_file} 提示: {e}")
-                  if helper_fn:
-                      break
-
-          if helper_fn:
-              py_file, attr_name, fn, sig = helper_fn
-              print(f"正在調用內建函數 {attr_name}{sig}（來自 {py_file}）")
-              shutil.copy2(romfs_path, out_img)
-              params = list(sig.parameters.keys())
-              if len(params) >= 2 and shader_path:
-                  fn(str(out_img), str(shader_path))
-              elif len(params) == 1:
-                  fn(str(out_img))
-          else:
-              print("未自動命中單一函數，印出倉庫內相關函數簽名供核對：")
-              for root in ("frontend", "tools", "engine"):
-                  for py_file in pathlib.Path(root).rglob("*.py") if pathlib.Path(root).exists() else []:
-                      txt = py_file.read_text(encoding="utf-8", errors="ignore")
-                      if "trailer nvn" in txt or ".img.id" in txt:
-                          print(f"=== {py_file} ===")
-                          for i, line in enumerate(txt.splitlines(), 1):
-                              if any(k in line for k in ("trailer nvn", ".img.id", ".titleid", "def ")):
-                                  print(f"  {i}: {line}")
-              shutil.copy2(romfs_path, out_img)
-
-          (game_out_dir / ".titleid").write_text(f"{tid}\n", encoding="utf-8")
-          print("打包完成目錄內容:", list(game_out_dir.iterdir()))
-          EOF
-
-          ls -laR dist_pkg
+          ls -lhR dist_pkg
           7z a -mx0 -v1900m dist_pkg/NX2Apple_Hotload_Pack.7z dist_pkg/*
           PARTS=(dist_pkg/NX2Apple_Hotload_Pack.7z.*)
           shasum -a 256 "${PARTS[@]}" > dist_pkg/SHA256SUMS.txt
           printf 'TAG=%s\nCOMMIT=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist_pkg/BUILD_COMPLETE.txt
 
-          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Shared Shell Framework + Merged Game IMG"
+          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Framework + Game IMG"
           gh release upload "$RELEASE_TAG" "${PARTS[@]}" dist_pkg/SHA256SUMS.txt --repo "$TARGET_REPO" --clobber
           gh release upload "$RELEASE_TAG" dist_pkg/BUILD_COMPLETE.txt --repo "$TARGET_REPO" --clobber
