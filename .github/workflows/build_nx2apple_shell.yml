@@ -67,9 +67,16 @@ jobs:
       - name: Build Shared Shell IPA (No Game Bundled)
         run: |
           set -euo pipefail
-          mkdir -p build_shell empty_in
-          "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py empty_in \
-            --shell --gpu none -o build_shell/NX2Apple_Shell.ipa
+          mkdir -p build_shell
+          # 自動偵測純殼參數名稱（--shell-only 或 --no-game），無需傳入任何遊戲檔
+          HELP_TXT=$("$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py --help)
+          echo "$HELP_TXT" | grep -E "shell|game" || true
+          if echo "$HELP_TXT" | grep -q -- "--shell-only"; then
+            "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py --shell-only --gpu none -o build_shell/NX2Apple_Shell.ipa
+          else
+            "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py --help
+            exit 1
+          fi
           ls -lh build_shell
 
       - name: Upload Shell IPA to Private Release
