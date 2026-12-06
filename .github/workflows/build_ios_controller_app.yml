@@ -1,0 +1,53 @@
+name: Build NX2CloudBuilder iOS App
+on:
+  workflow_dispatch:
+
+jobs:
+  build-app:
+    runs-on: xcode-27
+    env:
+      GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
+      TARGET_REPO: ${{ secrets.TARGET_REPO }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 27.2
+        run: |
+          XCODE_DIR="/Applications/Xcode_27.2.0.app"
+          [ -d "$XCODE_DIR" ] || XCODE_DIR="/Applications/Xcode_27.2.app"
+          sudo xcode-select -s "$XCODE_DIR/Contents/Developer"
+          brew install xcodegen
+
+      - name: Generate Xcode Project & Build Unsigned IPA
+        run: |
+          mkdir -p ios_builder_app/Sources
+          cp tools/NX2CloudBuilderApp.swift ios_builder_app/Sources/
+          cat << 'EOF' > ios_builder_app/project.yml
+          name: NX2CloudBuilder
+          options:
+            bundleIdPrefix: com.nx2apple
+          targets:
+            NX2CloudBuilder:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [Sources]
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.nx2apple.cloudbuilder
+                  GENERATE_INFOPLIST_FILE: YES
+                  INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+                  INFOPLIST_KEY_UILaunchScreen_Generation: YES
+                  INFOPLIST_KEY_CFBundleDisplayName: "NX2 雲端構建"
+                  CODE_SIGNING_ALLOWED: NO
+          EOF
+          cd ios_builder_app
+          xcodegen generate
+          xcodebuild -project NX2CloudBuilder.xcodeproj -scheme NX2CloudBuilder -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/NX2CloudBuilder.app Payload/
+          zip -qr NX2CloudBuilder.ipa Payload
+
+      - name: Upload IPA to Private Release
+        run: |
+          gh release view "cloud-builder-app" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "cloud-builder-app" --repo "$TARGET_REPO" --title "NX2CloudBuilder iOS App" --notes "iOS Controller App"
+          gh release upload "cloud-builder-app" ios_builder_app/NX2CloudBuilder.ipa --repo "$TARGET_REPO" --clobber
