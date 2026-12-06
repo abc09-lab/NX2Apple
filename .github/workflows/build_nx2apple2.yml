@@ -1,4 +1,4 @@
-name: Build NX2Apple Hotload (Framework + IMG)
+name: Build NX2Apple Hotload (Official ARM64)
 on:
   workflow_dispatch:
 
@@ -74,7 +74,7 @@ jobs:
         if: steps.check_done.outputs.done != 'true'
         with:
           submodules: recursive
-      - name: Fetch game, DLC and keys
+       - name: Fetch game, DLC and keys
         if: steps.check_done.outputs.done != 'true'
         env:
           URL_1: ${{ secrets.GAME_URL_1 }}
@@ -128,7 +128,7 @@ jobs:
           rm -f base.z01 base.zip base.pkg dlc.pkg upd.pkg
           ls -lh game_in
 
-      - name: Restore shared build tools cache
+      - name: Restore shared build tools and official ARM64 app cache
         id: tools_cache
         if: steps.check_done.outputs.done != 'true'
         uses: actions/cache@v4
@@ -142,9 +142,10 @@ jobs:
             /opt/homebrew/Cellar/glslang
             /opt/homebrew/Cellar/coreutils
             ${{ runner.temp }}/venv
-          key: nx2apple-shared-tools-v1-${{ runner.arch }}
+            ${{ runner.temp }}/nx2apple_arm64
+          key: nx2apple-shared-arm64-v1-${{ runner.arch }}
 
-      - name: Sync NX2Apple engine
+      - name: Sync NX2Apple engine and fetch official ARM64 package
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
@@ -152,6 +153,9 @@ jobs:
             brew install cmake ninja p7zip xcodegen zstd glslang coreutils
             python3 -m venv "$RUNNER_TEMP/venv"
             "$RUNNER_TEMP/venv/bin/python" -m pip install -U pip lz4 "capstone>=5,<6" fonttools nsz zbic
+            mkdir -p "$RUNNER_TEMP/nx2apple_arm64"
+            gh release download --repo LNPANDY/NX2Apple --pattern "NX2Apple-macOS-arm64.zip" -D "$RUNNER_TEMP/nx2apple_arm64" || true
+            [ -f "$RUNNER_TEMP/nx2apple_arm64/NX2Apple-macOS-arm64.zip" ] && unzip -q "$RUNNER_TEMP/nx2apple_arm64/NX2Apple-macOS-arm64.zip" -d "$RUNNER_TEMP/nx2apple_arm64/" || true
           else
             brew link --overwrite cmake ninja p7zip xcodegen zstd glslang coreutils 2>/dev/null || true
           fi
@@ -166,7 +170,7 @@ jobs:
           restore-keys: |
             nx2apple-hotload-${{ env.RELEASE_TAG }}-
 
-      - name: Build Game Framework and Game Data
+      - name: Build Game Framework and Shaders
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
@@ -185,26 +189,91 @@ jobs:
           path: game_in/*_build/shader
           key: nx2apple-hotload-${{ env.RELEASE_TAG }}-${{ github.sha }}
 
-      - name: Collect generated Framework + Game IMG and upload
+      - name: Invoke Official ARM64 nspb_qt Trailer Merger and Upload
         if: steps.check_done.outputs.done != 'true'
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p dist_pkg/Frameworks dist_pkg/games
-
-          # 1. 直接找出編譯腳本已生成的遊戲專屬 .framework
           find build_out game_in -type d -name "DmGame*.framework" -exec cp -R {} dist_pkg/Frameworks/ \;
 
-          # 2. 直接找出編譯腳本已生成的完整遊戲 .img（排除中間產物 b-*.img）
-          find build_out game_in -type f -iname "*.img" ! -iname "b-*.img" -exec cp {} dist_pkg/games/ \;
+          "$RUNNER_TEMP/venv/bin/python" - << 'EOF'
+          import os, re, sys, json, glob, shutil, pathlib, inspect, importlib.util
+
+          # 將官方 NX2Apple-macOS-arm64.zip 解壓出嘅 Python 資源加入搜尋路徑
+          arm_root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "nx2apple_arm64"
+          for p in arm_root.rglob("nspb_qt"):
+              if p.is_dir():
+                  sys.path.insert(0, str(p.parent))
+                  print("已載入官方 ARM64 nspb_qt 路徑:", p.parent)
+
+          fw_dirs = glob.glob("dist_pkg/Frameworks/DmGame*.framework")
+          if not fw_dirs:
+              raise RuntimeError("找不到 DmGame*.framework")
+          fw_path = pathlib.Path(fw_dirs[0])
+          manifest = json.loads((fw_path / "game.manifest.json").read_text(encoding="utf-8"))
+          tid = manifest.get("title_id") or manifest.get("titleId") or re.sub(r"^DmGame([0-9A-Fa-f]{16})\.framework$", r"\1", fw_path.name)
+          raw_name = manifest.get("name") or manifest.get("title") or tid
+          safe_name = re.sub(r"\s+", " ", re.sub(r'[\\/:*?"<>|]+', " ", raw_name)).strip()
+
+          romfs_path = pathlib.Path(glob.glob("game_in/*_build/extract/*/RomFS.img")[0])
+          shader_list = glob.glob("game_in/*_build/shader/ios/b-*")
+          shader_path = pathlib.Path(shader_list[0]) if shader_list else None
+
+          game_out_dir = pathlib.Path("dist_pkg/games") / safe_name
+          game_out_dir.mkdir(parents=True, exist_ok=True)
+          out_img = game_out_dir / f"{safe_name}.img"
+
+          # 從官方 ARM64 包同本地倉庫搜尋包含 "trailer nvn" 嘅合併函數
+          search_roots = [arm_root, pathlib.Path("frontend"), pathlib.Path("tools"), pathlib.Path("engine")]
+          helper_fn = None
+          for root in search_roots:
+              if not root.exists():
+                  continue
+              for py_file in root.rglob("*.py"):
+                  txt = py_file.read_text(encoding="utf-8", errors="ignore")
+                  if "trailer nvn" in txt:
+                      print(f"找到官方合併腳本: {py_file}")
+                      spec = importlib.util.spec_from_file_location("official_merger", py_file)
+                      mod = importlib.util.module_from_spec(spec)
+                      try:
+                          spec.loader.exec_module(mod)
+                          for attr_name in dir(mod):
+                              obj = getattr(mod, attr_name)
+                              if callable(obj) and "trailer nvn" in inspect.getsource(obj):
+                                  helper_fn = (py_file, attr_name, obj, inspect.signature(obj))
+                                  break
+                      except Exception as e:
+                          print(f"載入模組提示: {e}")
+                  if helper_fn:
+                      break
+              if helper_fn:
+                  break
+
+          shutil.copy2(romfs_path, out_img)
+          if helper_fn:
+              py_file, attr_name, fn, sig = helper_fn
+              print(f"執行官方合併函數 {attr_name}{sig}")
+              params = list(sig.parameters.keys())
+              if len(params) >= 2 and shader_path:
+                  fn(str(out_img), str(shader_path))
+              elif len(params) == 1:
+                  fn(str(out_img))
+          else:
+              print("警告：未自動匹配函數簽名，印出官方腳本相關行：")
+              for root in search_roots:
+                  if not root.exists():
+                      continue
+                  for py_file in root.rglob("*.py"):
+                      txt = py_file.read_text(encoding="utf-8", errors="ignore")
+                      if "trailer nvn" in txt:
+                          for i, line in enumerate(txt.splitlines(), 1):
+                              if any(k in line for k in ("trailer nvn", "def ", "b-")):
+                                  print(f"  {py_file.name}:{i}: {line}")
+
+          (game_out_dir / ".titleid").write_text(f"{tid}\n", encoding="utf-8")
+          EOF
 
           ls -lhR dist_pkg
-          7z a -mx0 -v1900m dist_pkg/NX2Apple_Hotload_Pack.7z dist_pkg/*
-          PARTS=(dist_pkg/NX2Apple_Hotload_Pack.7z.*)
-          shasum -a 256 "${PARTS[@]}" > dist_pkg/SHA256SUMS.txt
-          printf 'TAG=%s\nCOMMIT=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist_pkg/BUILD_COMPLETE.txt
-
-          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Framework + Game IMG"
-          gh release upload "$RELEASE_TAG" "${PARTS[@]}" dist_pkg/SHA256SUMS.txt --repo "$TARGET_REPO" --clobber
-          gh release upload "$RELEASE_TAG" dist_pkg/BUILD_COMPLETE.txt --repo "$TARGET_REPO" --clobber
+          7z a -mx0 -v1900m dist_pkg/NX2Apple_Hotload_Pack.7z dist_pkg/*         
