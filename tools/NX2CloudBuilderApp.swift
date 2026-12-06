@@ -146,10 +146,9 @@ class BuilderViewModel: ObservableObject {
     }
     
     private func encryptSecret(value: String, publicKeyData: Data) throws -> String {
-        let recipientKey = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: publicKeyData)
-        let ephemeralPrivate = Curve25519.KeyAgreement.PrivateKey()
-        let ephemeralPublic = ephemeralPrivate.publicKey.rawRepresentation
-        
+        let sealed = try NaclBox.seal(message: Data(value.utf8), recipientPublicKey: publicKeyData)
+        return sealed.base64EncodedString()
+    }
         // Libsodium crypto_box_seal 兼容 Blake2b nonce + XSalsa20Poly1305 或 CryptoKit 封裝
         let sealed = try SealedBoxSodium.seal(message: Data(value.utf8), recipientPublicKey: recipientKey.rawRepresentation, ephemeralPrivateKey: ephemeralPrivate)
         return sealed.base64EncodedString()
