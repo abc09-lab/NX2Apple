@@ -74,7 +74,7 @@ jobs:
         if: steps.check_done.outputs.done != 'true'
         with:
           submodules: recursive
-       - name: Fetch game, DLC and keys
+      - name: Fetch game, DLC and keys
         if: steps.check_done.outputs.done != 'true'
         env:
           URL_1: ${{ secrets.GAME_URL_1 }}
@@ -160,7 +160,6 @@ jobs:
             brew link --overwrite cmake ninja p7zip xcodegen zstd glslang coreutils 2>/dev/null || true
           fi
           "$RUNNER_TEMP/venv/bin/python" tools/engine.py sync
-
       - name: Restore game shader cache
         if: steps.check_done.outputs.done != 'true'
         uses: actions/cache/restore@v4
@@ -201,7 +200,6 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" - << 'EOF'
           import os, re, sys, json, glob, shutil, pathlib, inspect, importlib.util
 
-          # 將官方 NX2Apple-macOS-arm64.zip 解壓出嘅 Python 資源加入搜尋路徑
           arm_root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "nx2apple_arm64"
           for p in arm_root.rglob("nspb_qt"):
               if p.is_dir():
@@ -225,7 +223,6 @@ jobs:
           game_out_dir.mkdir(parents=True, exist_ok=True)
           out_img = game_out_dir / f"{safe_name}.img"
 
-          # 從官方 ARM64 包同本地倉庫搜尋包含 "trailer nvn" 嘅合併函數
           search_roots = [arm_root, pathlib.Path("frontend"), pathlib.Path("tools"), pathlib.Path("engine")]
           helper_fn = None
           for root in search_roots:
@@ -276,4 +273,11 @@ jobs:
           EOF
 
           ls -lhR dist_pkg
-          7z a -mx0 -v1900m dist_pkg/NX2Apple_Hotload_Pack.7z dist_pkg/*         
+          7z a -mx0 -v1900m dist_pkg/NX2Apple_Hotload_Pack.7z dist_pkg/*
+          PARTS=(dist_pkg/NX2Apple_Hotload_Pack.7z.*)
+          shasum -a 256 "${PARTS[@]}" > dist_pkg/SHA256SUMS.txt
+          printf 'TAG=%s\nCOMMIT=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist_pkg/BUILD_COMPLETE.txt
+
+          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Official ARM64 Framework + Merged IMG"
+          gh release upload "$RELEASE_TAG" "${PARTS[@]}" dist_pkg/SHA256SUMS.txt --repo "$TARGET_REPO" --clobber
+          gh release upload "$RELEASE_TAG" dist_pkg/BUILD_COMPLETE.txt --repo "$TARGET_REPO" --clobber
