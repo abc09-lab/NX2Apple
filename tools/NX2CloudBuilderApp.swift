@@ -189,3 +189,141 @@ class BuilderViewModel: ObservableObject {
         return (data, resp)
     }
 }
+// 請確保上方 BuilderViewModel 內的 encryptSecret 使用以下實現：
+// private func encryptSecret(value: String, publicKeyData: Data) throws -> String {
+//     let sealed = try NaclBox.seal(message: Data(value.utf8), recipientPublicKey: publicKeyData)
+//     return sealed.base64EncodedString()
+// }
+
+import TweetNacl
+
+struct ContentView: View {
+    @StateObject private var vm = BuilderViewModel()
+    
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("1. GitHub 雲端設定 (僅需填寫一次)") {
+                    TextField("構建倉庫 (例: abc09-lab/NX2Apple)", text: $vm.builderRepo)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("私人成品倉庫 (例: abc09-lab/private-repo)", text: $vm.targetRepo)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("GitHub PAT Token (ghp_...)", text: $vm.githubToken)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("儲存 Token 至本機鑰匙圈") {
+                        vm.saveToken()
+                    }
+                }
+                
+                Section("2. 選擇構建模式與遊戲資訊") {
+                    Picker("輸出模式", selection: $vm.selectedMode) {
+                        ForEach(BuildMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    TextField("版本標籤 RELEASE_TAG (例: mario-v1)", text: $vm.releaseTag)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("遊戲主連結 GAME_URL_1 (必填)", text: $vm.gameUrl1)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("分卷連結 GAME_URL_2 (可選，預設 none)", text: $vm.gameUrl2)
+                        .textInputAutocapitalization(.never)
+                    TextField("更新檔 UPDATE_URL (可選，預設 none)", text: $vm.updateUrl)
+                        .textInputAutocapitalization(.never)
+                    TextField("DLC 連結 DLC_URL (可選，預設 none)", text: $vm.dlcUrl)
+                        .textInputAutocapitalization(.never)
+                    TextField("Keys 連結 PROD_KEYS_URL (可選，預設 none)", text: $vm.keysUrl)
+                        .textInputAutocapitalization(.never)
+                    TextField("解壓密碼 GAME_ZIP_PASS (可選，預設 none)", text: $vm.zipPass)
+                        .textInputAutocapitalization(.never)
+                }
+                
+                Section("3. 一鍵啟動雲端編譯") {
+                    Button {
+                        Task { await vm.startCloudBuild() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if vm.isWorking {
+                                ProgressView().padding(.trailing, 8)
+                            }
+                            Text(vm.isWorking ? "正在加密配置並點火..." : "一鍵加密參數並開始雲端構築")
+                                .bold()
+                            Spacer()
+                        }
+                    }
+                    .disabled(vm.isWorking)
+                    
+                    Text("狀態：\(vm.statusLog)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                
+                Section("4. 雲端構建進度與成品下載") {
+                    Button("刷新最新進度與下載連結") {
+                        Task { await vm.refreshStatus() }
+                    }
+                    ForEach(vm.recentRuns) { run in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(run.name ?? "Workflow Run")
+                                .font(.subheadline).bold()
+                            Text("狀態: \(run.status) | 結果: \(run.conclusion ?? "進行中")")
+                                .font(.caption)
+                                .foregroundStyle(run.conclusion == "success" ? .green : .orange)
+                        }
+                    }
+                    ForEach(vm.latestAssets) { asset in
+                        Link(destination: URL(string: asset.browser_download_url)!) {
+                            HStack {
+                                Image(systemName: "arrow.down.circle.fill")
+                                Text(asset.name)
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(asset.size), countStyle: .file))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("NX2 雲端一鍵構建器")
+            .task {
+                await vm.refreshStatus()
+            }
+        }
+    }
+}
+
+enum KeychainHelper {
+    static func save(key: String, value: String) {
+        let data = Data(value.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: key
+        ]
+        SecItemDelete(query as CFDictionary)
+        let attrs: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: key,
+            kSecValueData as String: data
+        ]
+        SecItemAdd(attrs as CFDictionary, nil)
+    }
+    
+    static func load(key: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: key,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+}
