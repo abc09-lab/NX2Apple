@@ -123,7 +123,7 @@ class BuilderViewModel: ObservableObject {
     }
     func refreshStatus() async {
         guard !githubToken.isEmpty else { return }
-        let base = "https://" + "https://github.com"
+        let base = "https://" + "https://github.com\(builderRepo)/actions/runs?per_page=5")!
         do {
             let runsUrl = URL(string: "\(base)/\(builderRepo)/actions/runs?per_page=5")!
             let (data, _) = try await authorizedRequest(url: runsUrl)
