@@ -130,6 +130,7 @@ class BuilderViewModel: ObservableObject {
     @Published var diagnosticMessage: String? = nil
 
     private var pollTask: Task<Void, Never>? = nil
+    private var autoRetryCount = 0
     var l: L10n { L10n(lang: appLang) }
 
     private var apiRoot: String {
@@ -369,6 +370,7 @@ class BuilderViewModel: ObservableObject {
         saveToken()
         saveCurrentAsProfile(cleanTag: cleanTag)
         diagnosticMessage = nil
+        autoRetryCount = 0
         isWorking = true
         defer { isWorking = false }
 
@@ -425,10 +427,40 @@ class BuilderViewModel: ObservableObject {
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
                 if Task.isCancelled { break }
                 await refreshStatus()
+                if let latest = recentRuns.first,
+                   (latest.conclusion == "failure" || latest.conclusion == "cancelled"),
+                   autoRetryCount < 2 {
+                    if await isRunnerQueueFailure(runId: latest.id) {
+                        autoRetryCount += 1
+                        let countStr = String(autoRetryCount)
+                        statusLog = l.t("雲端 Mac 排隊超時，自動重新排隊 (" + countStr + "/2)...",
+                                        "云端 Mac 排队超时，自动重新排队 (" + countStr + "/2)...",
+                                        "Runner queue error, auto-retrying (" + countStr + "/2)...")
+                        await rerunWorkflow(runId: latest.id)
+                        continue
+                    }
+                }
                 let stillActive = recentRuns.contains { $0.status == "in_progress" || $0.status == "queued" }
                 if !stillActive { break }
             }
         }
+    }
+
+    private func isRunnerQueueFailure(runId: Int) async -> Bool {
+        guard let url = URL(string: "\(apiRoot)/\(builderRepo)/actions/runs/\(runId)/jobs"),
+              let (data, _) = try? await authorizedRequest(url: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let jobs = json["jobs"] as? [[String: Any]] else {
+            return false
+        }
+        return jobs.isEmpty || (jobs.first?["steps"] as? [Any])?.isEmpty == true
+    }
+
+    private func rerunWorkflow(runId: Int) async {
+        guard let url = URL(string: "\(apiRoot)/\(builderRepo)/actions/runs/\(runId)/rerun") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        _ = try? await authorizedRequest(request: req)
     }
 
     func refreshStatus() async {
@@ -495,6 +527,11 @@ class BuilderViewModel: ObservableObject {
     }
     func diagnoseError(text: String) -> String {
         let low = text.lowercased()
+        if low.contains("not acquired by runner") || low.contains("internal server error") {
+            return l.t("【雲端伺服器排隊波動】GitHub macOS 機器分配超時，系統會自動重試或請直接重跑一次即可。",
+                       "【云端服务器排队波动】GitHub macOS 机器分配超时，系统会自动重试或请直接重跑一次即可。",
+                       "[GitHub Runner Queue Glitch] Hosted macOS runner timed out acquiring a machine. Auto-retrying or simply re-run.")
+        }
         if low.contains("repository is empty") {
             return l.t("【成品倉庫為空 HTTP 422】新私人倉庫不能空白，請先建立任意檔案（如 README.md）再重試。",
                        "【成品仓库为空 HTTP 422】新私人仓库不能空白，请先新建任意文件（如 README.md）再重试。",
