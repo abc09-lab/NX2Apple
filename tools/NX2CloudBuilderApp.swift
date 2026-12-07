@@ -625,10 +625,10 @@ struct GuideSheetView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    step("1", l.t("取得 GitHub PAT Token", "取得 GitHub PAT Token", "Get GitHub PAT Token"),
-                         l.t("前往 GitHub Settings -> Developer settings -> Personal access tokens (Classic)，建立勾選 repo 與 workflow 的 Token 並貼入第 1 區儲存。",
-                             "前往 GitHub Settings -> Developer settings -> Personal access tokens (Classic)，新建勾选 repo 与 workflow 的 Token 并贴入第 1 区保存。",
-                             "In GitHub Settings -> Developer settings -> Personal access tokens (Classic), create a token with 'repo' & 'workflow' scopes and save it in Section 1."))
+                    step("1", l.t("取得 GitHub PAT Token（支援兩種）", "取得 GitHub PAT Token（支持两种）", "Get GitHub PAT Token (2 Options)"),
+                         l.t("前往 GitHub Settings -> Developer settings -> Personal access tokens，任選一種建立並貼入第 1 區儲存：\n• 方式 A（Fine-grained 精細權限，推薦）：授權範圍選取構建倉庫與成品倉庫，並在 Repository permissions 加入 Actions、Secrets、Contents 三項（全部設為 Read and write）。\n• 方式 B（Classic 傳統權限）：直接勾選 repo 與 workflow 兩項即可。",
+                             "前往 GitHub Settings -> Developer settings -> Personal access tokens，任选一种新建并贴入第 1 区保存：\n• 方式 A（Fine-grained 精细权限，推荐）：授权范围选取构建仓库与成品仓库，并在 Repository permissions 加入 Actions、Secrets、Contents 三项（全部设为 Read and write）。\n• 方式 B（Classic 传统权限）：直接勾选 repo 与 workflow 两项即可。",
+                             "Go to GitHub Settings -> Developer settings -> Personal access tokens, create either type and save in Section 1:\n• Option A (Fine-grained, Recommended): Select your builder & target repos, and set Actions, Secrets, and Contents permissions to Read and write.\n• Option B (Classic): Simply check 'repo' and 'workflow' scopes."))
                     step("2", l.t("選擇構建模式", "选择构建模式", "Choose Build Mode"),
                          l.t("• 共享殼熱載入：產出 DmGame.framework + 合併著色器 .img。\n• 獨立完整包：產出獨立 .ipa + 分離 .img（適合 15GB+ 大作）。\n• 純淨共享殼：僅編譯共享殼主程式底座。",
                              "• 共享壳热加载：产出 DmGame.framework + 合并着色器 .img。\n• 独立完整包：产出独立 .ipa + 分离 .img（适合 15GB+ 大作）。\n• 纯净共享壳：仅编译共享壳主程序底座。",
