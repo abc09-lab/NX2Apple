@@ -534,13 +534,14 @@ struct ContentView: View {
     }
 
     private func updateBanner(url: URL) -> some View {
-        Link(destination: url) {
+        let ver = vm.remoteAppVersion ?? ""
+        return Link(destination: url) {
             HStack {
                 Image(systemName: "arrow.down.app.fill").font(.title3).foregroundStyle(.green)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(vm.l.t("發現新版本 v\(vm.remoteAppVersion ?? "") 可供下載！",
-                                "发现新版本 v\(vm.remoteAppVersion ?? "") 可供下载！",
-                                "New Version v\(vm.remoteAppVersion ?? "") Available!"))
+                    Text(vm.l.t("發現新版本 v" + ver + " 可供下載！",
+                                "发现新版本 v" + ver + " 可供下载！",
+                                "New Version v" + ver + " Available!"))
                         .font(.subheadline).bold().foregroundStyle(.white)
                     Text(vm.l.t("點擊直接下載最新 NX2CloudBuilder.ipa", "点击直接下载最新 NX2CloudBuilder.ipa", "Tap to download latest NX2CloudBuilder.ipa"))
                         .font(.caption2).foregroundStyle(.green)
