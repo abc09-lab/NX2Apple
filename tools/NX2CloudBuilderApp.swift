@@ -435,10 +435,10 @@ struct ContentView: View {
     }
     private var githubCard: some View {
         TechCard(title: vm.l.t("01 · GitHub 雲端憑證（自動加密保存）", "01 · GitHub 云端凭证（自动加密保存）", "01 · GitHub Cloud Credentials"), icon: "key.shield.fill") {
-            LabeledField(label: vm.l.t("構建倉庫 (Builder Repo)", "构建仓库 (Builder Repo)", "Builder Repository"),
-                         placeholder: "abc09-lab/NX2Apple", text: $vm.builderRepo)
+            LabeledField(label: vm.l.t("構建倉庫（填寫你自己 Fork 的 NX2Apple）", "构建仓库（填写你自己 Fork 的 NX2Apple）", "Builder Repo (Your own Fork of NX2Apple)"),
+                         placeholder: "your-name/NX2Apple", text: $vm.builderRepo)
             LabeledField(label: vm.l.t("私人成品倉庫 (Target Private Repo)", "私人成品仓库 (Target Private Repo)", "Target Private Repository"),
-                         placeholder: "abc09-lab/your-private-repo", text: $vm.targetRepo)
+                         placeholder: "your-name/your-private-repo", text: $vm.targetRepo)
             VStack(alignment: .leading, spacing: 6) {
                 Text("GitHub PAT Token (repo + workflow)").font(.caption).foregroundStyle(.secondary)
                 HStack {
@@ -456,91 +456,36 @@ struct ContentView: View {
                 .background(Color.white.opacity(0.06))
                 .cornerRadius(10)
             }
-            Button {
-                vm.saveToken()
-                Task { await vm.refreshStatus() }
-            } label: {
-                Label(vm.l.t("儲存並測試連線", "保存并测试连接", "Save & Verify"), systemImage: "checkmark.seal.fill")
-                    .font(.subheadline).bold()
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.cyan.opacity(0.25))
-        }
-    }
-
-    private var buildConfigCard: some View {
-        TechCard(title: vm.l.t("02 · 構建模式與資源配置", "02 · 构建模式与资源配置", "02 · Build Mode & Game Assets"), icon: "slider.horizontal.3") {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(vm.l.t("選擇輸出模式", "选择输出模式", "Output Target Mode")).font(.caption).foregroundStyle(.secondary)
-                Picker("Mode", selection: $vm.selectedMode) {
-                    ForEach(BuildMode.allCases) { mode in
-                        Text(mode.title(vm.l)).tag(mode)
-                    }
+            HStack(spacing: 10) {
+                Button {
+                    vm.saveToken()
+                    Task { await vm.refreshStatus() }
+                } label: {
+                    Label(vm.l.t("儲存並測試", "保存并测试", "Verify"), systemImage: "checkmark.seal.fill")
+                        .font(.caption).bold()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
                 }
-                .pickerStyle(.menu)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-                .background(Color.white.opacity(0.06))
-                .cornerRadius(10)
+                .buttonStyle(.borderedProminent)
+                .tint(.cyan.opacity(0.25))
 
-                Text(vm.selectedMode.subtitle(vm.l))
-                    .font(.caption2)
-                    .foregroundStyle(.cyan.opacity(0.9))
-            }
-
-            if vm.selectedMode != .shellOnly {
-                LabeledField(label: vm.l.t("版本標籤 · RELEASE_TAG（每隻遊戲用不同代號）", "版本标签 · RELEASE_TAG（每款游戏用不同代号）", "Release Tag · RELEASE_TAG (Unique per game)"),
-                             placeholder: "mario-v1", text: $vm.releaseTag)
-                LabeledField(label: vm.l.t("遊戲主連結 · GAME_URL_1（必填直鏈）", "游戏主链接 · GAME_URL_1（必填直链）", "Main Game URL · GAME_URL_1 (Required)"),
-                             placeholder: "https://...", text: $vm.gameUrl1, allowPaste: true)
-                LabeledField(label: vm.l.t("分卷第2檔 · GAME_URL_2（無則保持 none）", "分卷第2档 · GAME_URL_2（无则保持 none）", "Split Part 2 · GAME_URL_2 (Optional)"),
-                             placeholder: "none", text: $vm.gameUrl2, allowPaste: true)
-                LabeledField(label: vm.l.t("遊戲更新檔 · UPDATE_URL（無則保持 none）", "游戏更新档 · UPDATE_URL（无则保持 none）", "Game Update · UPDATE_URL (Optional)"),
-                             placeholder: "none", text: $vm.updateUrl, allowPaste: true)
-                LabeledField(label: vm.l.t("DLC 擴充包 · DLC_URL（無則保持 none）", "DLC 扩展包 · DLC_URL（无则保持 none）", "DLC Package · DLC_URL (Optional)"),
-                             placeholder: "none", text: $vm.dlcUrl, allowPaste: true)
-                LabeledField(label: vm.l.t("金鑰檔案 · PROD_KEYS_URL（無則保持 none）", "密钥文件 · PROD_KEYS_URL（无则保持 none）", "Prod Keys URL · PROD_KEYS_URL (Optional)"),
-                             placeholder: "none", text: $vm.keysUrl, allowPaste: true)
-                LabeledField(label: vm.l.t("壓縮包密碼 · GAME_ZIP_PASS（無則保持 none）", "压缩包密码 · GAME_ZIP_PASS（无则保持 none）", "Archive Password · GAME_ZIP_PASS (Optional)"),
-                             placeholder: "none", text: $vm.zipPass, allowPaste: true)
-            }
-        }
-    }
-    private var launchButtonCard: some View {
-        VStack(spacing: 10) {
-            Button {
-                Task { await vm.startCloudBuild() }
-            } label: {
-                HStack(spacing: 10) {
-                    if vm.isWorking {
-                        ProgressView().tint(.black)
-                    } else {
-                        Image(systemName: "bolt.fill")
-                    }
-                    Text(vm.isWorking
-                         ? vm.l.t("正在加密參數並點火...", "正在加密参数并点火...", "Encrypting & Dispatching...")
-                         : vm.l.t("一鍵加密並啟動雲端構建", "一键加密并启动云端构建", "Encrypt & Start Cloud Build"))
-                        .bold()
+                Button {
+                    Task { await vm.deployWorkflows() }
+                } label: {
+                    Label(vm.l.t("一鍵部署工作流", "一键部署工作流", "Deploy Workflows"), systemImage: "arrow.triangle.2.circlepath.doc.on.clipboard")
+                        .font(.caption).bold()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
                 }
-                .foregroundStyle(.black)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(
-                    LinearGradient(colors: [.cyan, Color(red: 0.2, green: 0.85, blue: 0.75)], startPoint: .leading, endPoint: .trailing)
-                )
-                .cornerRadius(14)
-                .shadow(color: .cyan.opacity(0.4), radius: 10, y: 4)
+                .buttonStyle(.borderedProminent)
+                .tint(.purple.opacity(0.35))
+                .disabled(vm.isWorking)
             }
-            .disabled(vm.isWorking)
-
-            if !vm.statusLog.isEmpty {
-                Text(vm.statusLog)
-                    .font(.caption)
-                    .foregroundStyle(.cyan)
-                    .multilineTextAlignment(.center)
-            }
+            Text(vm.l.t("⚠️ 合規提醒：成品倉庫請務必設為 Private；請合理使用雲端算力，勿公開分享遊戲檔案或版權金鑰。",
+                        "⚠️ 合规提醒：成品仓库请务必设为 Private；请合理使用云端算力，勿公开分享游戏文件或版权密钥。",
+                        "⚠️ Notice: Keep target repo Private; use cloud runners responsibly & never share copyrighted files."))
+                .font(.caption2)
+                .foregroundStyle(.orange.opacity(0.9))
         }
     }
 
@@ -679,22 +624,26 @@ struct GuideSheetView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    step("1", l.t("取得 GitHub PAT Token（支援兩種）", "取得 GitHub PAT Token（支持两种）", "Get GitHub PAT Token (2 Options)"),
-                         l.t("前往 GitHub Settings -> Developer settings -> Personal access tokens，任選一種建立並貼入第 1 區儲存：\n• 方式 A（Fine-grained 精細權限，推薦）：授權範圍選取構建倉庫與成品倉庫，並在 Repository permissions 加入 Actions、Secrets、Contents 三項（全部設為 Read and write）。\n• 方式 B（Classic 傳統權限）：直接勾選 repo 與 workflow 兩項即可。",
-                             "前往 GitHub Settings -> Developer settings -> Personal access tokens，任选一种新建并贴入第 1 区保存：\n• 方式 A（Fine-grained 精细权限，推荐）：授权范围选取构建仓库与成品仓库，并在 Repository permissions 加入 Actions、Secrets、Contents 三项（全部设为 Read and write）。\n• 方式 B（Classic 传统权限）：直接勾选 repo 与 workflow 两项即可。",
-                             "Go to GitHub Settings -> Developer settings -> Personal access tokens, create either type and save in Section 1:\n• Option A (Fine-grained, Recommended): Select your builder & target repos, and set Actions, Secrets, and Contents permissions to Read and write.\n• Option B (Classic): Simply check 'repo' and 'workflow' scopes."))
-                    step("2", l.t("選擇構建模式", "选择构建模式", "Choose Build Mode"),
-                         l.t("• 共享殼熱載入：產出 DmGame.framework + 合併著色器 .img。\n• 獨立完整包：產出獨立 .ipa + 分離 .img（適合 15GB+ 大作）。\n• 純淨共享殼：僅編譯共享殼主程式底座。",
-                             "• 共享壳热加载：产出 DmGame.framework + 合并着色器 .img。\n• 独立完整包：产出独立 .ipa + 分离 .img（适合 15GB+ 大作）。\n• 纯净共享壳：仅编译共享壳主程序底座。",
-                             "• Hotload: DmGame.framework + merged .img.\n• Standalone: Full .ipa + separate .img (15GB+).\n• Clean Shell: Base shell IPA only."))
-                    step("3", l.t("標籤與多遊戲快取", "标签与多游戏缓存", "Tags & Multi-Game Cache"),
-                         l.t("每款遊戲填寫獨立 RELEASE_TAG（如 game51、mario-v1），雲端自動保留最多 4 款遊戲快取，重編僅需約 4 分鐘。",
-                             "每款游戏填写独立 RELEASE_TAG（如 game51、mario-v1），云端自动保留最多 4 款游戏缓存，重编仅需约 4 分钟。",
-                             "Use a unique RELEASE_TAG per game. Cloud caches up to 4 games for ~4-minute rebuilds."))
-                    step("4", l.t("下載與安裝", "下载与安装", "Download & Install"),
-                         l.t("顯示 SUCCESS 後點刷新，下載所有 .7z 分卷解壓並放入 LiveContainer 對應遊戲資料夾即可。",
-                             "显示 SUCCESS 后点刷新，下载所有 .7z 分卷解压并放入 LiveContainer 对应游戏文件夹即可。",
-                             "When SUCCESS shows, tap Refresh, download all .7z parts, extract, and place into LiveContainer."))
+                    step("1", l.t("準備個人倉庫（只需一次）", "准备个人仓库（只需一次）", "Prepare Personal Repos (Once)"),
+                         l.t("• 前往 GitHub 搜尋原作者 LNPANDY/NX2Apple 並點擊 Fork 到你自己帳號下（保持 Public 可享無限免費 Actions 時數）。\n• 另外新建一個 Private（私人）倉庫，專門用來接收編譯好的遊戲成品。",
+                             "• 前往 GitHub 搜索原作者 LNPANDY/NX2Apple 并点击 Fork 到你自己账号下（保持 Public 可享无限免费 Actions 时长）。\n• 另外新建一个 Private（私人）仓库，专门用来接收编译好的游戏成品。",
+                             "• Fork LNPANDY/NX2Apple to your own GitHub account (keep Public for free unlimited Actions minutes).\n• Create a separate Private repository to store your compiled game releases."))
+                    step("2", l.t("取得 GitHub PAT Token（支援兩種）", "取得 GitHub PAT Token（支持两种）", "Get GitHub PAT Token (2 Options)"),
+                         l.t("前往 GitHub Settings -> Developer settings -> Personal access tokens，任選一種建立並貼入第 1 區儲存：\n• 方式 A（Fine-grained 精細權限，推薦）：授權範圍選取你 Fork 的 NX2Apple 與私人成品倉庫，並在 Repository permissions 加入 Actions、Secrets、Contents、Workflows 四項（全部設為 Read and write）。\n• 方式 B（Classic 傳統權限）：直接勾選 repo 與 workflow 兩項即可。",
+                             "前往 GitHub Settings -> Developer settings -> Personal access tokens，任选一种新建并贴入第 1 区保存：\n• 方式 A（Fine-grained 精细权限，推荐）：授权范围选取你 Fork 的 NX2Apple 与私人成品仓库，并在 Repository permissions 加入 Actions、Secrets、Contents、Workflows 四项（全部设为 Read and write）。\n• 方式 B（Classic 传统权限）：直接勾选 repo 与 workflow 两项即可。",
+                             "In GitHub Settings -> Developer settings -> Personal access tokens, create either type and save in Section 1:\n• Option A (Fine-grained, Recommended): Select your forked NX2Apple & target repos, and set Actions, Secrets, Contents, and Workflows to Read and write.\n• Option B (Classic): Check 'repo' and 'workflow' scopes."))
+                    step("3", l.t("一鍵部署雲端工作流 (.yml)", "一键部署云端工作流 (.yml)", "One-Tap Deploy Workflows (.yml)"),
+                         l.t("填好你 Fork 的倉庫名稱與 Token 後，點擊第 1 區的「一鍵部署工作流」，App 會自動將 3 個編譯腳本寫入你的倉庫（如使用 Fine-grained Token 需包含 Workflows: Read and write 權限）。",
+                             "填好你 Fork 的仓库名称与 Token 后，点击第 1 区的“一键部署工作流”，App 会自动将 3 个编译脚本写入你的仓库（如使用 Fine-grained Token 需包含 Workflows: Read and write 权限）。",
+                             "After entering your forked repo & Token, tap 'Deploy Workflows' in Section 1 to automatically install all 3 build scripts (requires Workflows: Read and write permission)."))
+                    step("4", l.t("選擇模式、標籤與下載安裝", "选择模式、标签与下载安装", "Build Modes, Tags & Install"),
+                         l.t("• 共享殼熱載入：產出 DmGame.framework + 合併著色器 .img。\n• 獨立完整包：產出獨立 .ipa + 分離 .img（適合 15GB+ 大作）。\n• 每款遊戲請填寫獨立 RELEASE_TAG（雲端保留最多 4 款著色器快取，重編僅需約 4 分鐘）。完成後點刷新下載所有 .7z 分卷解壓放入 LiveContainer 即可。",
+                             "• 共享壳热加载：产出 DmGame.framework + 合并着色器 .img。\n• 独立完整包：产出独立 .ipa + 分离 .img（适合 15GB+ 大作）。\n• 每款游戏请填写独立 RELEASE_TAG（云端保留最多 4 款着色器缓存，重编仅需约 4 分钟）。完成后点刷新下载所有 .7z 分卷解压放入 LiveContainer 即可。",
+                             "• Hotload: DmGame.framework + merged .img.\n• Standalone: Full .ipa + separate .img (15GB+).\n• Use a unique RELEASE_TAG per game (caches up to 4 games for ~4-min rebuilds). Refresh to download .7z parts and extract into LiveContainer."))
+                    step("5", l.t("⚠️ 平台合規與版權提醒", "⚠️ 平台合规与版权提醒", "⚠️ Compliance & Copyright Notice"),
+                         l.t("• 請勿將成品倉庫設為 Public，亦切勿在公開倉庫分享任何遊戲本體或金鑰檔案。\n• 善用雲端快取避免無意義重複編譯，合理使用 GitHub Actions 免費算力資源。",
+                             "• 请勿将成品仓库设为 Public，亦切勿在公开仓库分享任何游戏本体或密钥文件。\n• 善用云端缓存避免无意义重复编译，合理使用 GitHub Actions 免费算力资源。",
+                             "• Never set your release repository to Public or share copyrighted game/key files.\n• Leverage shader caching to avoid redundant builds and use GitHub Actions compute responsibly."))
                 }
                 .padding()
             }
