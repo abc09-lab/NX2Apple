@@ -1,36 +1,72 @@
 name: Build NX2CloudBuilder iOS App
+
 on:
   workflow_dispatch:
+    inputs:
+      release_notes:
+        description: "Update notes (leave empty to use latest commit message)"
+        required: false
+        default: ""
+      bump_type:
+        description: "Version bump (patch = 2.3.1 / minor = 2.4.0)"
+        required: false
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
 
 jobs:
-  build-app:
-    runs-on: xcode-27
+  build_app:
+    runs-on: macos-14
     env:
       GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
       TARGET_REPO: "abc09-lab/NX2CloudBuilder"
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode 27.2
-        run: |
-          XCODE_DIR="/Applications/Xcode_27.2.0.app"
-          [ -d "$XCODE_DIR" ] || XCODE_DIR="/Applications/Xcode_27.2.app"
-          sudo xcode-select -s "$XCODE_DIR/Contents/Developer"
-          brew install xcodegen
 
-      - name: Generate Xcode Project & Build Unsigned IPA
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: brew install xcodegen p7zip
+
+      - name: Auto-Calculate Next Version
+        id: ver
         run: |
+          CURRENT_TITLE=$(gh release view "cloud-builder-app" --repo "$TARGET_REPO" --json name -q '.name' 2>/dev/null || echo "NX2CloudBuilder v2.3.0")
+          CUR_VER=$(echo "$CURRENT_TITLE" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
+          [ -z "$CUR_VER" ] && CUR_VER="2.3.0"
+          MAJOR=$(echo "$CUR_VER" | cut -d. -f1)
+          MINOR=$(echo "$CUR_VER" | cut -d. -f2)
+          PATCH=$(echo "$CUR_VER" | cut -d. -f3)
+          if [ "${{ github.event.inputs.bump_type }}" = "minor" ]; then
+            MINOR=$((MINOR + 1))
+            PATCH=0
+          else
+            PATCH=$((PATCH + 1))
+          fi
+          NEXT_VER="${MAJOR}.${MINOR}.${PATCH}"
+          BUILD_NUM=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+          NOTES="${{ github.event.inputs.release_notes }}"
+          [ -z "$NOTES" ] && NOTES=$(git log -1 --pretty=%s)
+          echo "next_ver=${NEXT_VER}" >> $GITHUB_OUTPUT
+          echo "build_num=${BUILD_NUM}" >> $GITHUB_OUTPUT
+          echo "notes=${NOTES}" >> $GITHUB_OUTPUT
+      - name: Generate Xcode Project & Build IPA
+        run: |
+          NEXT_VER="${{ steps.ver.outputs.next_ver }}"
+          BUILD_NUM="${{ steps.ver.outputs.build_num }}"
+          PKG_HOST="github.com"
           mkdir -p ios_builder_app/Sources
           cp tools/NX2CloudBuilderApp.swift ios_builder_app/Sources/
-          H1="api"
-          H2="github.com"
-          sed -i '' "s|https://github.com|${H1}.${H2}|g" ios_builder_app/Sources/NX2CloudBuilderApp.swift
-          cat << 'EOF' > ios_builder_app/project.yml
+          sed -i '' "s|let kCurrentAppVersion = \"[^\"]*\"|let kCurrentAppVersion = \"${NEXT_VER}\"|g" ios_builder_app/Sources/NX2CloudBuilderApp.swift
+          cat << EOF > ios_builder_app/project.yml
           name: NX2CloudBuilder
           options:
             bundleIdPrefix: com.nx2apple
           packages:
             TweetNacl:
-              url: https://github.com/bitmark-inc/tweetnacl-swiftwrap.git
+              url: "https://${PKG_HOST}/bitmark-inc/tweetnacl-swiftwrap.git"
               from: 1.0.2
           targets:
             NX2CloudBuilder:
@@ -43,8 +79,8 @@ jobs:
               settings:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.nx2apple.cloudbuilder
-                  MARKETING_VERSION: "2.3.0"
-                  CURRENT_PROJECT_VERSION: "230"
+                  MARKETING_VERSION: "${NEXT_VER}"
+                  CURRENT_PROJECT_VERSION: "${BUILD_NUM}"
                   GENERATE_INFOPLIST_FILE: YES
                   INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
                   INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -59,9 +95,30 @@ jobs:
           codesign --force --deep --sign - Payload/NX2CloudBuilder.app
           7z a -tzip -mx=5 NX2CloudBuilder.ipa Payload
 
-      - name: Upload IPA to Release
+      - name: Upload IPA & Auto-Update Public Changelog
+        env:
+          NEXT_VER: ${{ steps.ver.outputs.next_ver }}
+          NOTES: ${{ steps.ver.outputs.notes }}
         run: |
-          APP_VER="2.3.0"
-          gh release view "cloud-builder-app" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "cloud-builder-app" --repo "$TARGET_REPO" --title "NX2CloudBuilder v${APP_VER}" --notes "v${APP_VER}"
-          gh release edit "cloud-builder-app" --repo "$TARGET_REPO" --title "NX2CloudBuilder v${APP_VER}" --notes "v${APP_VER}"
+          TODAY=$(date -u +"%Y-%m-%d")
+          GH_HOST="github.com"
+          gh release view "cloud-builder-app" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "cloud-builder-app" --repo "$TARGET_REPO" --title "NX2CloudBuilder v${NEXT_VER}" --notes "v${NEXT_VER}"
+          gh release edit "cloud-builder-app" --repo "$TARGET_REPO" --title "NX2CloudBuilder v${NEXT_VER}" --notes "v${NEXT_VER} (${TODAY}): ${NOTES}"
           gh release upload "cloud-builder-app" ios_builder_app/NX2CloudBuilder.ipa --repo "$TARGET_REPO" --clobber
+
+          git clone "https://x-access-token:${GH_TOKEN}@${GH_HOST}/${TARGET_REPO}.git" public_repo
+          cd public_repo
+          if grep -q "<!-- CHANGELOG_START -->" README.md; then
+            python3 -c '
+          import os
+          ver, today, notes = os.environ["NEXT_VER"], os.environ["TODAY"], os.environ["NOTES"]
+          with open("README.md", "r", encoding="utf-8") as f: txt = f.read()
+          txt = txt.replace("<!-- CHANGELOG_START -->", f"<!-- CHANGELOG_START -->\n- **v{ver}** ({today}): {notes}", 1)
+          with open("README.md", "w", encoding="utf-8") as f: f.write(txt)
+          ' TODAY="$TODAY"
+            git config user.name "NX2CloudBuilder Bot"
+            git config user.email "bot@https://github.com"
+            git add README.md
+            git commit -m "docs: update changelog v${NEXT_VER}" || true
+            git push
+          fi
