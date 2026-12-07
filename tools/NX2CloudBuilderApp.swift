@@ -7,6 +7,25 @@ struct NX2CloudBuilderApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .preferredColorScheme(.dark)
+        }
+    }
+}
+
+enum AppLang: String, CaseIterable, Identifiable {
+    case zhHant = "繁體中文"
+    case zhHans = "简体中文"
+    case en = "English"
+    var id: String { rawValue }
+}
+
+struct L10n {
+    let lang: AppLang
+    func t(_ hant: String, _ hans: String, _ en: String) -> String {
+        switch lang {
+        case .zhHant: return hant
+        case .zhHans: return hans
+        case .en: return en
         }
     }
 }
@@ -16,11 +35,26 @@ enum BuildMode: String, CaseIterable, Identifiable {
     case standalone = "build_nx2apple.yml"
     case shellOnly = "build_nx2apple_shell.yml"
     var id: String { rawValue }
-    var title: String {
+
+    func title(_ l: L10n) -> String {
         switch self {
-        case .hotload: return "共享殼熱載入 (Framework + 合併IMG)"
-        case .standalone: return "獨立包裝 (完整IPA + 分離IMG)"
-        case .shellOnly: return "純淨共享殼主程式 (無遊戲底座IPA)"
+        case .hotload:
+            return l.t("共享殼熱載入 (Framework + 合併IMG)", "共享壳热加载 (Framework + 合并IMG)", "Shared Shell Hotload (Framework + Merged IMG)")
+        case .standalone:
+            return l.t("獨立完整包 (完整IPA + 分離IMG)", "独立完整包 (完整IPA + 分离IMG)", "Standalone Package (IPA + Separate IMG)")
+        case .shellOnly:
+            return l.t("純淨共享殼主程式 (無遊戲底座IPA)", "纯净共享壳主程序 (无游戏底座IPA)", "Clean Shared Shell App (Base Shell IPA)")
+        }
+    }
+
+    func subtitle(_ l: L10n) -> String {
+        switch self {
+        case .hotload:
+            return l.t("適合多遊戲統一管理，自動合併 DMMSLTR1 著色器", "适合多游戏统一管理，自动合并 DMMSLTR1 着色器", "Best for multi-game shell, auto-merges DMMSLTR1 shaders")
+        case .standalone:
+            return l.t("適合 15GB+ 超大型遊戲，直接匯入 LiveContainer", "适合 15GB+ 超大型游戏，直接导入 LiveContainer", "Best for 15GB+ games, import directly into LiveContainer")
+        case .shellOnly:
+            return l.t("僅編譯最新乾淨共享殼底座，不需填入任何遊戲連結", "仅编译最新干净共享壳底座，不需填入任何游戏链接", "Builds clean shell base IPA without any game files")
         }
     }
 }
@@ -45,9 +79,9 @@ struct GitHubRelease: Codable {
     let tag_name: String
     let assets: [ReleaseAsset]
 }
-
 @MainActor
 class BuilderViewModel: ObservableObject {
+    @AppStorage("appLang") var appLang: AppLang = .zhHant
     @AppStorage("builderRepo") var builderRepo = "abc09-lab/NX2Apple"
     @AppStorage("targetRepo") var targetRepo = ""
     @AppStorage("releaseTag") var releaseTag = "game-new"
@@ -61,10 +95,17 @@ class BuilderViewModel: ObservableObject {
     @Published var keysUrl = "none"
     @Published var zipPass = "none"
 
-    @Published var statusLog = "準備就緒"
+    @Published var statusLog = ""
     @Published var isWorking = false
+    @Published var connectionOk: Bool? = nil
     @Published var recentRuns: [WorkflowRun] = []
     @Published var latestAssets: [ReleaseAsset] = []
+
+    var l: L10n { L10n(lang: appLang) }
+
+    private var apiRoot: String {
+        ["https:/", "https://github.com", "repos"].joined(separator: "/")
+    }
 
     init() {
         githubToken = KeychainHelper.load(key: "gh_pat") ?? ""
@@ -72,16 +113,16 @@ class BuilderViewModel: ObservableObject {
 
     func saveToken() {
         KeychainHelper.save(key: "gh_pat", value: githubToken.trimmingCharacters(in: .whitespacesAndNewlines))
-        statusLog = "Token 已安全儲存至 iOS 鑰匙圈"
+        statusLog = l.t("Token 已安全加密存入 iOS 鑰匙圈", "Token 已安全加密存入 iOS 钥匙圈", "Token securely saved to iOS Keychain")
     }
 
     func startCloudBuild() async {
         guard !githubToken.isEmpty else {
-            statusLog = "請先填寫 GitHub PAT Token"
+            statusLog = l.t("請先填寫 GitHub PAT Token", "请先填写 GitHub PAT Token", "Please enter GitHub PAT Token first")
             return
         }
         if selectedMode != .shellOnly && (gameUrl1.isEmpty || releaseTag.isEmpty) {
-            statusLog = "請填寫遊戲標籤與遊戲主連結"
+            statusLog = l.t("請填寫版本標籤與遊戲主連結", "请填写版本标签与游戏主链接", "Please enter Release Tag and Game URL 1")
             return
         }
         saveToken()
@@ -89,10 +130,10 @@ class BuilderViewModel: ObservableObject {
         defer { isWorking = false }
 
         do {
-            statusLog = "1/3 正在獲取倉庫加密公鑰..."
+            statusLog = l.t("1/3 正在獲取倉庫 Curve25519 公鑰...", "1/3 正在获取仓库 Curve25519 公钥...", "1/3 Fetching repository public key...")
             let (keyId, publicKeyData) = try await fetchRepoPublicKey()
 
-            statusLog = "2/3 正在加密寫入雲端構築參數..."
+            statusLog = l.t("2/3 正在本地端對端加密構築參數...", "2/3 正在本地端对端加密构筑参数...", "2/3 Encrypting build secrets locally...")
             var secrets: [String: String] = [:]
             if !targetRepo.isEmpty {
                 secrets["TARGET_REPO"] = targetRepo.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -112,46 +153,48 @@ class BuilderViewModel: ObservableObject {
                 try await putSecret(name: name, encryptedValue: encryptedB64, keyId: keyId)
             }
 
-            statusLog = "3/3 正在點火啟動雲端 macOS ARM64 編譯..."
+            statusLog = l.t("3/3 正在點火啟動雲端 macOS ARM64 編譯...", "3/3 正在点火启动云端 macOS ARM64 编译...", "3/3 Dispatching cloud macOS ARM64 runner...")
             try await triggerWorkflow(fileName: selectedMode.rawValue)
-            statusLog = "已成功啟動！雲端 Mac 正在編譯中"
+            statusLog = l.t("已成功點火！雲端 Mac 正在編譯中", "已成功点火！云端 Mac 正在编译中", "Build started! Cloud Mac is compiling")
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             await refreshStatus()
         } catch {
-            statusLog = "發生錯誤：\(error.localizedDescription)"
+            statusLog = l.t("錯誤：", "错误：", "Error: ") + error.localizedDescription
         }
-    }
-    private var apiRoot: String {
-        ["https:/", "https://github.com", "repos"].joined(separator: "/")
     }
 
     func refreshStatus() async {
         guard !githubToken.isEmpty else { return }
-        let base = ["https:/", "https://github.com", "repos"].joined(separator: "/")
         do {
-            let runsUrl = URL(string: "\(base)/\(builderRepo)/actions/runs?per_page=5")!
+            let runsUrl = URL(string: "\(apiRoot)/\(builderRepo)/actions/runs?per_page=6")!
             let (data, _) = try await authorizedRequest(url: runsUrl)
             struct RunsResp: Codable { let workflow_runs: [WorkflowRun] }
             let decoded = try JSONDecoder().decode(RunsResp.self, from: data)
             self.recentRuns = decoded.workflow_runs
+            self.connectionOk = true
+            if statusLog.isEmpty {
+                statusLog = l.t("已連線至雲端構建引擎", "已连接至云端构建引擎", "Connected to Cloud Engine")
+            }
 
             let activeTag = selectedMode == .shellOnly ? "nx2apple-shell" : releaseTag
             if !targetRepo.isEmpty && !activeTag.isEmpty {
-                let relUrl = URL(string: "\(base)/\(targetRepo)/releases/tags/\(activeTag)")!
+                let relUrl = URL(string: "\(apiRoot)/\(targetRepo)/releases/tags/\(activeTag)")!
                 if let (relData, resp) = try? await authorizedRequest(url: relUrl),
                    (resp as? HTTPURLResponse)?.statusCode == 200,
                    let rel = try? JSONDecoder().decode(GitHubRelease.self, from: relData) {
                     self.latestAssets = rel.assets
+                } else {
+                    self.latestAssets = []
                 }
             }
         } catch {
-            statusLog = "刷新狀態失敗：\(error.localizedDescription)"
+            self.connectionOk = false
+            statusLog = l.t("連線失敗：", "连接失败：", "Connection failed: ") + error.localizedDescription
         }
     }
 
     private func fetchRepoPublicKey() async throws -> (String, Data) {
-        let base = ["https:/", "https://github.com", "repos"].joined(separator: "/")
-        let url = URL(string: "\(base)/\(builderRepo)/actions/secrets/public-key")!
+        let url = URL(string: "\(apiRoot)/\(builderRepo)/actions/secrets/public-key")!
         let (data, _) = try await authorizedRequest(url: url)
         struct PubKeyResp: Codable { let key_id: String; let key: String }
         let res = try JSONDecoder().decode(PubKeyResp.self, from: data)
@@ -171,8 +214,7 @@ class BuilderViewModel: ObservableObject {
     }
 
     private func putSecret(name: String, encryptedValue: String, keyId: String) async throws {
-        let base = ["https:/", "https://github.com", "repos"].joined(separator: "/")
-        let url = URL(string: "\(base)/\(builderRepo)/actions/secrets/\(name)")!
+        let url = URL(string: "\(apiRoot)/\(builderRepo)/actions/secrets/\(name)")!
         var req = URLRequest(url: url)
         req.httpMethod = "PUT"
         req.httpBody = try JSONSerialization.data(withJSONObject: ["encrypted_value": encryptedValue, "key_id": keyId])
@@ -180,8 +222,7 @@ class BuilderViewModel: ObservableObject {
     }
 
     private func triggerWorkflow(fileName: String) async throws {
-        let base = ["https:/", "https://github.com", "repos"].joined(separator: "/")
-        let url = URL(string: "\(base)/\(builderRepo)/actions/workflows/\(fileName)/dispatches")!
+        let url = URL(string: "\(apiRoot)/\(builderRepo)/actions/workflows/\(fileName)/dispatches")!
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.httpBody = try JSONSerialization.data(withJSONObject: ["ref": "main"])
@@ -267,95 +308,159 @@ enum Blake2b192 {
 
 struct ContentView: View {
     @StateObject private var vm = BuilderViewModel()
+    @State private var showGuide = false
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("1. GitHub 雲端設定 (僅需填寫一次)") {
-                    TextField("構建倉庫 (例: abc09-lab/NX2Apple)", text: $vm.builderRepo)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("私人成品倉庫 (例: abc09-lab/private-repo)", text: $vm.targetRepo)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("GitHub PAT Token (ghp_...)", text: $vm.githubToken)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button("儲存 Token 至本機鑰匙圈") { vm.saveToken() }
-                }
-                Section("2. 選擇構建模式與遊戲資訊") {
-                    Picker("輸出模式", selection: $vm.selectedMode) {
-                        ForEach(BuildMode.allCases) { mode in Text(mode.title).tag(mode) }
+            ZStack {
+                Color(red: 0.05, green: 0.06, blue: 0.09).ignoresSafeArea()
+                ScrollView {
+                    VStack(spacing: 18) {
+                        headerBanner
+                        languageBar
+                        githubCard
+                        buildConfigCard
+                        launchButtonCard
+                        statusAndAssetsCard
                     }
-                    if vm.selectedMode != .shellOnly {
-                        TextField("版本標籤 RELEASE_TAG (例: mario-v1)", text: $vm.releaseTag)
-                            .textInputAutocapitalization(.never)
-                        TextField("遊戲主連結 GAME_URL_1 (必填)", text: $vm.gameUrl1)
-                            .textInputAutocapitalization(.never)
-                        TextField("分卷連結 GAME_URL_2 (預設 none)", text: $vm.gameUrl2)
-                            .textInputAutocapitalization(.never)
-                        TextField("更新檔 UPDATE_URL (預設 none)", text: $vm.updateUrl)
-                            .textInputAutocapitalization(.never)
-                        TextField("DLC 連結 DLC_URL (預設 none)", text: $vm.dlcUrl)
-                            .textInputAutocapitalization(.never)
-                        TextField("Keys 連結 PROD_KEYS_URL (預設 none)", text: $vm.keysUrl)
-                            .textInputAutocapitalization(.never)
-                        TextField("解壓密碼 GAME_ZIP_PASS (預設 none)", text: $vm.zipPass)
-                            .textInputAutocapitalization(.never)
+                    .padding()
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "cpu.fill").foregroundStyle(.cyan)
+                        Text("NX2 CLOUD ENGINE").font(.headline).tracking(1.2)
                     }
                 }
-                Section("3. 一鍵啟動雲端編譯") {
-                    Button { Task { await vm.startCloudBuild() } } label: {
-                        HStack {
-                            Spacer()
-                            if vm.isWorking { ProgressView().padding(.trailing, 8) }
-                            Text(vm.isWorking ? "正在加密配置並點火..." : "一鍵加密參數並開始雲端構築").bold()
-                            Spacer()
-                        }
-                    }.disabled(vm.isWorking)
-                    Text("狀態：\(vm.statusLog)").font(.footnote).foregroundStyle(.secondary)
-                }
-                Section("4. 雲端構建進度與成品下載") {
-                    Button("刷新最新進度與下載連結") { Task { await vm.refreshStatus() } }
-                    ForEach(vm.recentRuns) { run in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(run.name ?? "Workflow Run").font(.subheadline).bold()
-                            Text("狀態: \(run.status) | 結果: \(run.conclusion ?? "進行中")")
-                                .font(.caption)
-                                .foregroundStyle(run.conclusion == "success" ? .green : .orange)
-                        }
-                    }
-                    ForEach(vm.latestAssets) { asset in
-                        Link(destination: URL(string: asset.browser_download_url)!) {
-                            HStack {
-                                Image(systemName: "arrow.down.circle.fill")
-                                Text(asset.name)
-                                Spacer()
-                                Text(ByteCountFormatter.string(fromByteCount: Int64(asset.size), countStyle: .file))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showGuide = true } label: {
+                        Image(systemName: "questionmark.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.cyan)
                     }
                 }
             }
-            .navigationTitle("NX2 雲端一鍵構建器")
+            .sheet(isPresented: $showGuide) {
+                GuideSheetView(l: vm.l)
+            }
             .task { await vm.refreshStatus() }
         }
+    }
+
+    private var headerBanner: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(vm.l.t("雲端 ARM64 自動構建控制台", "云端 ARM64 自动构建控制台", "Cloud ARM64 Build Console"))
+                    .font(.title3).bold().foregroundStyle(.white)
+                Text(vm.l.t("無需電腦 · 端對端公鑰加密 · 自動著色器編譯", "无需电脑 · 端对端公钥加密 · 自动着色器编译", "Zero-PC · E2E Encrypted · Metal Shader Compiler"))
+                    .font(.caption).foregroundStyle(.cyan.opacity(0.85))
+            }
+            Spacer()
+            Circle()
+                .fill(vm.connectionOk == true ? Color.green : (vm.connectionOk == false ? Color.red : Color.gray))
+                .frame(width: 10, height: 10)
+                .shadow(color: vm.connectionOk == true ? .green : .clear, radius: 6)
+        }
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(LinearGradient(colors: [Color.cyan.opacity(0.18), Color.blue.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.cyan.opacity(0.3), lineWidth: 1))
+        )
+    }
+
+    private var languageBar: some View {
+        Picker("Language", selection: $vm.appLang) {
+            ForEach(AppLang.allCases) { lang in
+                Text(lang.rawValue).tag(lang)
+            }
+        }
+        .pickerStyle(.segmented)
+    }
+struct StatusBadge: View {
+    let status: String
+    let conclusion: String?
+
+    var body: some View {
+        let color: Color = {
+            if conclusion == "success" { return .green }
+            if conclusion == "failure" || conclusion == "cancelled" { return .red }
+            return .orange
+        }()
+        Text((conclusion ?? status).uppercased())
+            .font(.caption2).bold()
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(color.opacity(0.2))
+            .foregroundStyle(color)
+            .clipShape(Capsule())
+    }
+}
+
+struct GuideSheetView: View {
+    let l: L10n
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    step("1", l.t("取得 GitHub PAT Token", "取得 GitHub PAT Token", "Get GitHub PAT Token"),
+                         l.t("前往 GitHub Settings -> Developer settings -> Personal access tokens (Classic)，建立勾選 repo 與 workflow 的 Token 並貼入第 1 區儲存。",
+                             "前往 GitHub Settings -> Developer settings -> Personal access tokens (Classic)，新建勾选 repo 与 workflow 的 Token 并贴入第 1 区保存。",
+                             "In GitHub Settings -> Developer settings -> Personal access tokens (Classic), create a token with 'repo' & 'workflow' scopes and save it in Section 1."))
+                    step("2", l.t("選擇構建模式", "选择构建模式", "Choose Build Mode"),
+                         l.t("• 共享殼熱載入：產出 DmGame.framework + 合併著色器 .img。\n• 獨立完整包：產出獨立 .ipa + 分離 .img（適合 15GB+ 大作）。\n• 純淨共享殼：僅編譯共享殼主程式底座。",
+                             "• 共享壳热加载：产出 DmGame.framework + 合并着色器 .img。\n• 独立完整包：产出独立 .ipa + 分离 .img（适合 15GB+ 大作）。\n• 纯净共享壳：仅编译共享壳主程序底座。",
+                             "• Hotload: DmGame.framework + merged .img.\n• Standalone: Full .ipa + separate .img (15GB+).\n• Clean Shell: Base shell IPA only."))
+                    step("3", l.t("標籤與多遊戲快取", "标签与多游戏缓存", "Tags & Multi-Game Cache"),
+                         l.t("每款遊戲填寫獨立 RELEASE_TAG（如 game51、mario-v1），雲端自動保留最多 4 款遊戲快取，重編僅需約 4 分鐘。",
+                             "每款游戏填写独立 RELEASE_TAG（如 game51、mario-v1），云端自动保留最多 4 款游戏缓存，重编仅需约 4 分钟。",
+                             "Use a unique RELEASE_TAG per game. Cloud caches up to 4 games for ~4-minute rebuilds."))
+                    step("4", l.t("下載與安裝", "下载与安装", "Download & Install"),
+                         l.t("顯示 SUCCESS 後點刷新，下載所有 .7z 分卷解壓並放入 LiveContainer 對應遊戲資料夾即可。",
+                             "显示 SUCCESS 后点刷新，下载所有 .7z 分卷解压并放入 LiveContainer 对应游戏文件夹即可。",
+                             "When SUCCESS shows, tap Refresh, download all .7z parts, extract, and place into LiveContainer."))
+                }
+                .padding()
+            }
+            .navigationTitle(l.t("使用教學與流程", "使用教学与流程", "User Guide"))
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(l.t("完成", "完成", "Done")) { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func step(_ num: String, _ title: String, _ desc: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(num).font(.headline).bold()
+                .frame(width: 28, height: 28)
+                .background(Color.cyan.opacity(0.25))
+                .foregroundStyle(.cyan).clipShape(Circle())
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.subheadline).bold()
+                Text(desc).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding().frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05)).cornerRadius(12)
     }
 }
 
 enum KeychainHelper {
     static func save(key: String, value: String) {
         let data = Data(value.utf8)
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key]
-        SecItemDelete(query as CFDictionary)
-        let attrs: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecValueData as String: data]
-        SecItemAdd(attrs as CFDictionary, nil)
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key]
+        SecItemDelete(q as CFDictionary)
+        SecItemAdd([kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecValueData as String: data] as CFDictionary, nil)
     }
     static func load(key: String) -> String? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
+        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
 }
