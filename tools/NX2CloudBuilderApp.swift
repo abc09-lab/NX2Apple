@@ -63,6 +63,7 @@ enum BuildMode: String, CaseIterable, Identifiable {
             return l.t("僅編譯最新乾淨共享殼底座，不需填入任何遊戲連結", "仅编译最新干净共享壳底座，不需填入任何游戏链接", "Builds clean shell base IPA without any game files")
         }
     }
+}
 
 struct WorkflowRun: Codable, Identifiable {
     let id: Int
@@ -272,7 +273,6 @@ let files = ["build_nx2apple.yml", "build_nx2apple2.yml", "build_nx2apple_shell.
             let activeTag: String = {
                 switch selectedMode {
                 case .shellOnly: return "nx2apple-shell"
-                case .builderApp: return "cloud-builder-app"
                 default: return releaseTag
                 }
             }()
@@ -969,4 +969,3 @@ enum KeychainHelper {
         guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
-}
