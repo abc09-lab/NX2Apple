@@ -36,7 +36,6 @@ enum BuildMode: String, CaseIterable, Identifiable {
     case hotload = "build_nx2apple2.yml"
     case standalone = "build_nx2apple.yml"
     case shellOnly = "build_nx2apple_shell.yml"
-    case builderApp = "build_ios_controller_app.yml"
     var id: String { rawValue }
 
     var needsGameInputs: Bool {
@@ -51,10 +50,20 @@ enum BuildMode: String, CaseIterable, Identifiable {
             return l.t("獨立完整包 (完整IPA + 分離IMG)", "独立完整包 (完整IPA + 分离IMG)", "Standalone Package (IPA + Separate IMG)")
         case .shellOnly:
             return l.t("純淨共享殼主程式 (無遊戲底座IPA)", "纯净共享壳主程序 (无游戏底座IPA)", "Clean Shared Shell App (Base Shell IPA)")
-        case .builderApp:
-            return l.t("更新本控制器 App (編譯最新 NX2CloudBuilder)", "更新本控制器 App (编译最新 NX2CloudBuilder)", "Update Controller App (Build NX2CloudBuilder)")
         }
     }
+
+    func subtitle(_ l: L10n) -> String {
+        switch self {
+        case .hotload:
+            return l.t("適合多遊戲統一管理，自動合併 DMMSLTR1 著色器", "适合多游戏统一管理，自动合并 DMMSLTR1 着色器", "Best for multi-game shell, auto-merges DMMSLTR1 shaders")
+        case .standalone:
+            return l.t("適合 15GB+ 超大型遊戲，直接匯入 LiveContainer", "适合 15GB+ 超大型游戏，直接导入 LiveContainer", "Best for 15GB+ games, import directly into LiveContainer")
+        case .shellOnly:
+            return l.t("僅編譯最新乾淨共享殼底座，不需填入任何遊戲連結", "仅编译最新干净共享壳底座，不需填入任何游戏链接", "Builds clean shell base IPA without any game files")
+        }
+    }
+}
 
     func subtitle(_ l: L10n) -> String {
         switch self {
@@ -169,7 +178,7 @@ class BuilderViewModel: ObservableObject {
         isWorking = true
         defer { isWorking = false }
 
-        let files = ["build_nx2apple.yml", "build_nx2apple2.yml", "build_nx2apple_shell.yml", "build_ios_controller_app.yml"]
+let files = ["build_nx2apple.yml", "build_nx2apple2.yml", "build_nx2apple_shell.yml"]
         do {
             for (idx, file) in files.enumerated() {
                 statusLog = l.t("正在部署工作流 (\(idx + 1)/4): \(file)...",
