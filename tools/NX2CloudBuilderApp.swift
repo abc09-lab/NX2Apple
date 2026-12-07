@@ -759,7 +759,7 @@ struct ContentView: View {
 
 struct RunRowView: View {
     let run: WorkflowRun
-    @ObservedObject var vm: BuilderViewModel
+    var vm: BuilderViewModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
