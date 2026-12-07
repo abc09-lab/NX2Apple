@@ -53,7 +53,7 @@ jobs:
           EOF
           cd ios_builder_app
           xcodegen generate
-          xcodebuild -project NX2CloudBuilder.xcodeproj -scheme NX2CloudBuilder -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+          xcodebuild -project NX2CloudBuilder.xcodeproj -scheme NX2CloudBuilder -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep -i -C 2 "error:" build.log; exit 1; }
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/NX2CloudBuilder.app Payload/
           codesign --force --deep --sign - Payload/NX2CloudBuilder.app
