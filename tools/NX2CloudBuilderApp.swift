@@ -2,7 +2,7 @@ import SwiftUI
 import Security
 import TweetNacl
 
-let kCurrentAppVersion = "2.2.0"
+let kCurrentAppVersion = "2.3.0"
 
 @main
 struct NX2CloudBuilderApp: App {
@@ -32,7 +32,7 @@ struct L10n {
     }
 }
 
-enum BuildMode: String, CaseIterable, Identifiable {
+enum BuildMode: String, CaseIterable, Identifiable, Codable {
     case hotload = "build_nx2apple2.yml"
     case standalone = "build_nx2apple.yml"
     case shellOnly = "build_nx2apple_shell.yml"
@@ -63,6 +63,20 @@ enum BuildMode: String, CaseIterable, Identifiable {
             return l.t("僅編譯最新乾淨共享殼底座，不需填入任何遊戲連結", "仅编译最新干净共享壳底座，不需填入任何游戏链接", "Builds clean shell base IPA without any game files")
         }
     }
+}
+
+struct BuildProfile: Codable, Identifiable, Equatable {
+    var id: String { releaseTag }
+    var releaseTag: String
+    var targetRepo: String
+    var mode: BuildMode
+    var gameUrl1: String
+    var gameUrl2: String
+    var updateUrl: String
+    var dlcUrl: String
+    var keysUrl: String
+    var zipPass: String
+    var updatedAt: Date
 }
 
 struct WorkflowRun: Codable, Identifiable {
@@ -104,29 +118,38 @@ class BuilderViewModel: ObservableObject {
 
     @Published var statusLog = ""
     @Published var isWorking = false
+    @Published var autoPolling = true
     @Published var connectionOk: Bool? = nil
     @Published var recentRuns: [WorkflowRun] = []
     @Published var latestAssets: [ReleaseAsset] = []
+    @Published var savedProfiles: [BuildProfile] = []
 
     @Published var remoteAppVersion: String? = nil
     @Published var updateDownloadUrl: String? = nil
     @Published var hasNewUpdate = false
     @Published var diagnosticMessage: String? = nil
 
+    private var pollTask: Task<Void, Never>? = nil
     var l: L10n { L10n(lang: appLang) }
 
     private var apiRoot: String {
         let host = ["api", "github", "com"].joined(separator: ".")
-        return "https://\(host)/repos"
+        return "https://" + host + "/repos"
     }
 
     private var templateRoot: String {
         let host = ["raw", "githubusercontent", "com"].joined(separator: ".")
-        return "https://\(host)/abc09-lab/NX2CloudBuilder/main/templates"
+        return "https://" + host + "/abc09-lab/NX2CloudBuilder/main/templates"
+    }
+
+    private var profilesFileURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("nx2_build_profiles.json")
     }
 
     init() {
         githubToken = KeychainHelper.load(key: "gh_pat") ?? ""
+        loadProfiles()
     }
 
     func saveToken() {
@@ -134,8 +157,112 @@ class BuilderViewModel: ObservableObject {
         statusLog = l.t("Token 已安全加密存入 iOS 鑰匙圈", "Token 已安全加密存入 iOS 钥匙圈", "Token securely saved to iOS Keychain")
     }
 
+    func loadProfiles() {
+        guard let data = try? Data(contentsOf: profilesFileURL),
+              let list = try? JSONDecoder().decode([BuildProfile].self, from: data) else {
+            return
+        }
+        self.savedProfiles = list.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    func persistProfiles() {
+        if let data = try? JSONEncoder().encode(savedProfiles) {
+            try? data.write(to: profilesFileURL, options: .atomic)
+        }
+    }
+
+    func saveCurrentAsProfile(cleanTag: String) {
+        guard selectedMode.needsGameInputs, !cleanTag.isEmpty else { return }
+        let profile = BuildProfile(
+            releaseTag: cleanTag,
+            targetRepo: targetRepo.trimmingCharacters(in: .whitespacesAndNewlines),
+            mode: selectedMode,
+            gameUrl1: cleanUrl(gameUrl1, allowNone: false),
+            gameUrl2: cleanUrl(gameUrl2, allowNone: true),
+            updateUrl: cleanUrl(updateUrl, allowNone: true),
+            dlcUrl: cleanUrl(dlcUrl, allowNone: true),
+            keysUrl: cleanUrl(keysUrl, allowNone: true),
+            zipPass: zipPass.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "none" : zipPass.trimmingCharacters(in: .whitespacesAndNewlines),
+            updatedAt: Date()
+        )
+        if let idx = savedProfiles.firstIndex(where: { $0.releaseTag.lowercased() == cleanTag.lowercased() }) {
+            savedProfiles[idx] = profile
+        } else {
+            savedProfiles.insert(profile, at: 0)
+        }
+        persistProfiles()
+    }
+
+    func applyProfile(_ p: BuildProfile) {
+        self.releaseTag = p.releaseTag
+        if !p.targetRepo.isEmpty { self.targetRepo = p.targetRepo }
+        self.selectedMode = p.mode
+        self.gameUrl1 = p.gameUrl1
+        self.gameUrl2 = p.gameUrl2
+        self.updateUrl = p.updateUrl
+        self.dlcUrl = p.dlcUrl
+        self.keysUrl = p.keysUrl
+        self.zipPass = p.zipPass
+        self.statusLog = l.t("已載入配置：" + p.releaseTag, "已载入配置：" + p.releaseTag, "Loaded profile: " + p.releaseTag)
+        Task { await refreshStatus() }
+    }
+
+    func updateProfile(_ updated: BuildProfile) {
+        if let idx = savedProfiles.firstIndex(where: { $0.id == updated.id }) {
+            var item = updated
+            item.updatedAt = Date()
+            savedProfiles[idx] = item
+            persistProfiles()
+        }
+    }
+
+    func deleteProfile(_ p: BuildProfile) {
+        savedProfiles.removeAll { $0.id == p.id }
+        persistProfiles()
+    }
+
+    func exportProfilesJSON() -> String {
+        guard let data = try? JSONEncoder().encode(savedProfiles),
+              let str = String(data: data, encoding: .utf8) else { return "[]" }
+        return str
+    }
+
+    func importProfilesJSON(_ jsonStr: String) -> Bool {
+        guard let data = jsonStr.data(using: .utf8),
+              let list = try? JSONDecoder().decode([BuildProfile].self, from: data) else { return false }
+        for item in list {
+            if let idx = savedProfiles.firstIndex(where: { $0.releaseTag.lowercased() == item.releaseTag.lowercased() }) {
+                savedProfiles[idx] = item
+            } else {
+                savedProfiles.append(item)
+            }
+        }
+        savedProfiles.sort { $0.updatedAt > $1.updatedAt }
+        persistProfiles()
+        return true
+    }
+
+    func cleanUrl(_ raw: String, allowNone: Bool) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.lowercased() == "none" {
+            return allowNone ? "none" : ""
+        }
+        if let range = trimmed.range(of: "https://") ?? trimmed.range(of: "http://") {
+            let sub = String(trimmed[range.lowerBound...])
+            return sub.components(separatedBy: .whitespacesAndNewlines).first ?? sub
+        }
+        return trimmed
+    }
+
+    func sanitizeTag(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: " ", with: "-")
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
+        let cleaned = trimmed.unicodeScalars.filter { allowed.contains($0) }.map(String.init).joined()
+        return cleaned.isEmpty ? "game-build" : cleaned
+    }
     func checkForAppUpdate() async {
-        let url = URL(string: "\(apiRoot)/abc09-lab/NX2CloudBuilder/releases/tags/cloud-builder-app")!
+        guard let url = URL(string: "\(apiRoot)/abc09-lab/NX2CloudBuilder/releases/tags/cloud-builder-app") else { return }
         var req = URLRequest(url: url)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         if !githubToken.isEmpty {
@@ -164,12 +291,12 @@ class BuilderViewModel: ObservableObject {
         isWorking = true
         defer { isWorking = false }
 
-let files = ["build_nx2apple.yml", "build_nx2apple2.yml", "build_nx2apple_shell.yml"]
+        let files = ["build_nx2apple.yml", "build_nx2apple2.yml", "build_nx2apple_shell.yml"]
         do {
             for (idx, file) in files.enumerated() {
-                statusLog = l.t("正在部署工作流 (\(idx + 1)/4): \(file)...",
-                                "正在部署工作流 (\(idx + 1)/4): \(file)...",
-                                "Deploying workflow (\(idx + 1)/4): \(file)...")
+                statusLog = l.t("正在部署工作流 (\(idx + 1)/3): \(file)...",
+                                "正在部署工作流 (\(idx + 1)/3): \(file)...",
+                                "Deploying workflow (\(idx + 1)/3): \(file)...")
                 guard let tplUrl = URL(string: "\(templateRoot)/\(file)") else { continue }
                 let (tplData, tplResp) = try await URLSession.shared.data(from: tplUrl)
                 guard (tplResp as? HTTPURLResponse)?.statusCode == 200 else {
@@ -195,9 +322,9 @@ let files = ["build_nx2apple.yml", "build_nx2apple2.yml", "build_nx2apple_shell.
                 req.httpBody = try JSONSerialization.data(withJSONObject: payload)
                 _ = try await authorizedRequest(request: req)
             }
-            statusLog = l.t("4 個雲端工作流已自動部署至你的倉庫！",
-                            "4 个云端工作流已自动部署至你的仓库！",
-                            "All 4 workflows deployed to your repository!")
+            statusLog = l.t("3 個雲端工作流已自動部署至你的倉庫！",
+                            "3 个云端工作流已自动部署至你的仓库！",
+                            "All 3 workflows deployed to your repository!")
             await refreshStatus()
         } catch {
             let msg = error.localizedDescription
@@ -206,37 +333,68 @@ let files = ["build_nx2apple.yml", "build_nx2apple2.yml", "build_nx2apple_shell.
         }
     }
 
+    private func preflightCheckAndInitRepo(_ repo: String) async throws {
+        let cleanRepo = repo.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanRepo.isEmpty else { return }
+        let repoUrl = URL(string: "\(apiRoot)/\(cleanRepo)")!
+        let (data, _) = try await authorizedRequest(url: repoUrl)
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let size = json["size"] as? Int, size == 0 {
+            let readmeUrl = URL(string: "\(apiRoot)/\(cleanRepo)/contents/README.md")!
+            let contentB64 = Data("# \(cleanRepo)\nPrivate release storage.\n".utf8).base64EncodedString()
+            var req = URLRequest(url: readmeUrl)
+            req.httpMethod = "PUT"
+            req.httpBody = try JSONSerialization.data(withJSONObject: [
+                "message": "Initialize repository via NX2CloudBuilder",
+                "content": contentB64
+            ])
+            _ = try? await authorizedRequest(request: req)
+        }
+    }
+
     func startCloudBuild() async {
         guard !githubToken.isEmpty else {
             statusLog = l.t("請先填寫 GitHub PAT Token", "请先填写 GitHub PAT Token", "Please enter GitHub PAT Token first")
             return
         }
-        if selectedMode.needsGameInputs && (gameUrl1.isEmpty || releaseTag.isEmpty) {
-            statusLog = l.t("請填寫版本標籤與遊戲主連結", "请填写版本标签与游戏主链接", "Please enter Release Tag and Game URL 1")
+        let cleanedUrl1 = cleanUrl(gameUrl1, allowNone: false)
+        let cleanTag = sanitizeTag(releaseTag)
+        if selectedMode.needsGameInputs && (cleanedUrl1.isEmpty || cleanTag.isEmpty) {
+            statusLog = l.t("請填寫版本標籤與有效的遊戲主連結", "请填写版本标签与有效的游戏主链接", "Please enter Release Tag and valid Game URL 1")
             return
         }
+
+        self.releaseTag = cleanTag
+        self.gameUrl1 = cleanedUrl1
         saveToken()
+        saveCurrentAsProfile(cleanTag: cleanTag)
         diagnosticMessage = nil
         isWorking = true
         defer { isWorking = false }
 
         do {
-            statusLog = l.t("1/3 正在獲取倉庫 Curve25519 公鑰...", "1/3 正在获取仓库 Curve25519 公钥...", "1/3 Fetching repository public key...")
+            statusLog = l.t("1/4 正在檢查目標倉庫並自動初始化...", "1/4 正在检查目标仓库并自动初始化...", "1/4 Preflight checking target repository...")
+            if !targetRepo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                try await preflightCheckAndInitRepo(targetRepo)
+            }
+
+            statusLog = l.t("2/4 正在獲取倉庫 Curve25519 公鑰...", "2/4 正在获取仓库 Curve25519 公钥...", "2/4 Fetching repository public key...")
             let (keyId, publicKeyData) = try await fetchRepoPublicKey()
 
-            statusLog = l.t("2/3 正在本地端對端加密構築參數...", "2/3 正在本地端对端加密构筑参数...", "2/3 Encrypting build secrets locally...")
+            statusLog = l.t("3/4 正在本地端對端加密構築參數...", "3/4 正在本地端对端加密构筑参数...", "3/4 Encrypting build secrets locally...")
             var secrets: [String: String] = [:]
             if !targetRepo.isEmpty {
                 secrets["TARGET_REPO"] = targetRepo.trimmingCharacters(in: .whitespacesAndNewlines)
             }
             if selectedMode.needsGameInputs {
-                secrets["RELEASE_TAG"] = releaseTag.trimmingCharacters(in: .whitespacesAndNewlines)
-                secrets["GAME_URL_1"] = gameUrl1.trimmingCharacters(in: .whitespacesAndNewlines)
-                secrets["GAME_URL_2"] = gameUrl2.isEmpty ? "none" : gameUrl2.trimmingCharacters(in: .whitespacesAndNewlines)
-                secrets["UPDATE_URL"] = updateUrl.isEmpty ? "none" : updateUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-                secrets["DLC_URL"] = dlcUrl.isEmpty ? "none" : dlcUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-                secrets["PROD_KEYS_URL"] = keysUrl.isEmpty ? "none" : keysUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-                secrets["GAME_ZIP_PASS"] = zipPass.isEmpty ? "none" : zipPass.trimmingCharacters(in: .whitespacesAndNewlines)
+                secrets["RELEASE_TAG"] = cleanTag
+                secrets["GAME_URL_1"] = cleanedUrl1
+                secrets["GAME_URL_2"] = cleanUrl(gameUrl2, allowNone: true)
+                secrets["UPDATE_URL"] = cleanUrl(updateUrl, allowNone: true)
+                secrets["DLC_URL"] = cleanUrl(dlcUrl, allowNone: true)
+                secrets["PROD_KEYS_URL"] = cleanUrl(keysUrl, allowNone: true)
+                let p = zipPass.trimmingCharacters(in: .whitespacesAndNewlines)
+                secrets["GAME_ZIP_PASS"] = p.isEmpty ? "none" : p
             }
 
             for (name, val) in secrets {
@@ -244,15 +402,32 @@ let files = ["build_nx2apple.yml", "build_nx2apple2.yml", "build_nx2apple_shell.
                 try await putSecret(name: name, encryptedValue: encryptedB64, keyId: keyId)
             }
 
-            statusLog = l.t("3/3 正在點火啟動雲端 macOS ARM64 編譯...", "3/3 正在点火启动云端 macOS ARM64 编译...", "3/3 Dispatching cloud macOS ARM64 runner...")
+            statusLog = l.t("4/4 正在點火啟動雲端 macOS ARM64 編譯...", "4/4 正在点火启动云端 macOS ARM64 编译...", "4/4 Dispatching cloud macOS ARM64 runner...")
             try await triggerWorkflow(fileName: selectedMode.rawValue)
-            statusLog = l.t("已成功點火！雲端 Mac 正在編譯中", "已成功点火！云端 Mac 正在编译中", "Build started! Cloud Mac is compiling")
+            statusLog = l.t("已成功點火！雲端 Mac 正在編譯中（已保存配置）", "已成功点火！云端 Mac 正在编译中（已保存配置）", "Build started! Profile auto-saved")
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             await refreshStatus()
+            startPollingIfNeeded()
         } catch {
             let msg = error.localizedDescription
             statusLog = l.t("錯誤：", "错误：", "Error: ") + msg
             diagnosticMessage = diagnoseError(text: msg)
+        }
+    }
+
+    func startPollingIfNeeded() {
+        pollTask?.cancel()
+        guard autoPolling else { return }
+        let hasActive = recentRuns.contains { $0.status == "in_progress" || $0.status == "queued" }
+        guard hasActive else { return }
+        pollTask = Task {
+            while !Task.isCancelled && autoPolling {
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                if Task.isCancelled { break }
+                await refreshStatus()
+                let stillActive = recentRuns.contains { $0.status == "in_progress" || $0.status == "queued" }
+                if !stillActive { break }
+            }
         }
     }
 
@@ -270,12 +445,7 @@ let files = ["build_nx2apple.yml", "build_nx2apple2.yml", "build_nx2apple_shell.
                 statusLog = l.t("已連線至雲端構建引擎", "已连接至云端构建引擎", "Connected to Cloud Engine")
             }
 
-            let activeTag: String = {
-                switch selectedMode {
-                case .shellOnly: return "nx2apple-shell"
-                default: return releaseTag
-                }
-            }()
+            let activeTag = selectedMode == .shellOnly ? "nx2apple-shell" : sanitizeTag(releaseTag)
             if !targetRepo.isEmpty && !activeTag.isEmpty {
                 let relUrl = URL(string: "\(apiRoot)/\(targetRepo)/releases/tags/\(activeTag)")!
                 if let (relData, resp) = try? await authorizedRequest(url: relUrl),
@@ -286,6 +456,7 @@ let files = ["build_nx2apple.yml", "build_nx2apple2.yml", "build_nx2apple_shell.
                     self.latestAssets = []
                 }
             }
+            startPollingIfNeeded()
         } catch {
             self.connectionOk = false
             let msg = error.localizedDescription
@@ -293,6 +464,7 @@ let files = ["build_nx2apple.yml", "build_nx2apple2.yml", "build_nx2apple_shell.
             diagnosticMessage = diagnoseError(text: msg)
         }
     }
+
     func inspectRunFailure(_ run: WorkflowRun) async {
         diagnosticMessage = l.t("正在拉取失敗任務日誌分析原因...", "正在拉取失败任务日志分析原因...", "Analyzing failed workflow logs...")
         do {
@@ -323,39 +495,44 @@ let files = ["build_nx2apple.yml", "build_nx2apple2.yml", "build_nx2apple_shell.
     }
     func diagnoseError(text: String) -> String {
         let low = text.lowercased()
+        if low.contains("repository is empty") {
+            return l.t("【成品倉庫為空 HTTP 422】新私人倉庫不能空白，請先建立任意檔案（如 README.md）再重試。",
+                       "【成品仓库为空 HTTP 422】新私人仓库不能空白，请先新建任意文件（如 README.md）再重试。",
+                       "[Empty Repo 422] Target repo cannot be empty. Add a README.md first.")
+        }
+        if low.contains("tag_name is not well-formed") || low.contains("422") {
+            return l.t("【版本標籤無效 HTTP 422】RELEASE_TAG 不可含空格，請用英數與連字號（如 silksong-v1）。",
+                       "【版本标签无效 HTTP 422】RELEASE_TAG 不可含空格，请用英数与连字符（如 silksong-v1）。",
+                       "[Invalid Tag 422] RELEASE_TAG cannot contain spaces. Use hyphens (e.g. silksong-v1).")
+        }
         if low.contains("403") || low.contains("resource not accessible") {
-            return l.t("【權限不足 HTTP 403】請檢查 Token 是否已授權該倉庫（包含成品倉庫），並確保 Fine-grained Token 已開啟 Actions、Secrets、Contents、Workflows 為 Read and write。",
-                       "【权限不足 HTTP 403】请检查 Token 是否已授权该仓库（包含成品仓库），并确保 Fine-grained Token 已开启 Actions、Secrets、Contents、Workflows 为 Read and write。",
-                       "[Permission Denied 403] Ensure your Token grants access to both builder & target repos, with Actions, Secrets, Contents, and Workflows set to Read & write.")
+            return l.t("【權限不足 HTTP 403】請確認 Token 已授權構建與成品倉庫，並開啟 Actions/Secrets/Contents/Workflows 寫入。",
+                       "【权限不足 HTTP 403】请确认 Token 已授权构建与成品仓库，并开启 Actions/Secrets/Contents/Workflows 写入。",
+                       "[403 Forbidden] Grant repo access & Read/Write for Actions, Secrets, Contents, Workflows.")
         }
         if low.contains("401") || low.contains("bad credentials") {
-            return l.t("【Token 無效或過期 HTTP 401】請重新生成 GitHub PAT Token 並貼入第 01 區儲存。",
-                       "【Token 无效或过期 HTTP 401】请重新生成 GitHub PAT Token 并贴入第 01 区保存。",
-                       "[Invalid/Expired Token 401] Regenerate your GitHub PAT Token and save it in Section 01.")
+            return l.t("【Token 無效或過期 HTTP 401】請重新生成 PAT Token 並儲存。",
+                       "【Token 无效或过期 HTTP 401】请重新生成 PAT Token 并保存。",
+                       "[401 Unauthorized] Regenerate your PAT Token and save it.")
         }
-        if low.contains("cannot open the file as archive") || low.contains("curl: (22)") || low.contains("curl: (6)") || low.contains("fetch game") {
-            return l.t("【下載連結無效或非真實直鏈】雲端無法解壓該檔案，通常因為貼入了網頁預覽頁（如 Google Drive / Mega）。請改用 Buzzheavier 複製真實檔案直鏈！",
-                       "【下载链接无效或非真实直链】云端无法解压该文件，通常因为贴入了网页预览页（如 Google Drive / Mega）。请改用 Buzzheavier 复制真实文件直链！",
-                       "[Invalid Download Link] Archive extraction failed—likely a web preview page (Google Drive/Mega). Use a true direct file URL such as Buzzheavier.")
+        if low.contains("cannot open the file as archive") || low.contains("curl: (22)") || low.contains("curl: (6)") {
+            return l.t("【下載連結無效】雲端無法解壓，請勿貼入網頁預覽頁，建議改用 Buzzheavier 真實直鏈。",
+                       "【下载链接无效】云端无法解压，请勿贴入网页预览页，建议改用 Buzzheavier 真实直链。",
+                       "[Bad Link] Extraction failed. Use a direct file URL (e.g. Buzzheavier), not a web page.")
         }
         if low.contains("404") || (low.contains("workflow") && low.contains("not found")) {
-            return l.t("【找不到工作流或倉庫 404】請檢查倉庫名稱格式（用戶名/倉庫名），並先點擊第 01 區的「一鍵部署工作流」。",
-                       "【找不到工作流或仓库 404】请检查仓库名称格式（用户名/仓库名），并先点击第 01 区的“一键部署工作流”。",
-                       "[Not Found 404] Verify 'owner/repo' format and tap 'Deploy Workflows' in Section 01 first.")
+            return l.t("【找不到工作流 404】請檢查倉庫名稱並先按「一鍵部署工作流」。",
+                       "【找不到工作流 404】请检查仓库名称并先按“一键部署工作流”。",
+                       "[404 Not Found] Check repo name and tap 'Deploy Workflows' first.")
         }
         if low.contains("no space left") {
-            return l.t("【雲端磁碟空間不足】遊戲體積過大，建議改選「共享殼熱載入」模式或精簡不必要 DLC。",
-                       "【云端磁盘空间不足】游戏体积过大，建议改选“共享壳热加载”模式或精简不必要 DLC。",
-                       "[Disk Full] Game archive exceeds runner disk space. Try Hotload mode or omit optional DLCs.")
+            return l.t("【雲端磁碟空間不足】建議改用「共享殼熱載入」或精簡 DLC。",
+                       "【云端磁盘空间不足】建议改用“共享壳热加载”或精简 DLC。",
+                       "[Disk Full] Try Hotload mode or omit optional DLCs.")
         }
-        if low.contains("prod.keys") || (low.contains("key") && low.contains("decrypt")) {
-            return l.t("【解密失敗】請確認 PROD_KEYS_URL 填入有效的最新 prod.keys 直鏈。",
-                       "【解密失败】请确认 PROD_KEYS_URL 填入有效的最新 prod.keys 直链。",
-                       "[Decryption Failed] Ensure PROD_KEYS_URL points to a valid, up-to-date prod.keys direct link.")
-        }
-        return l.t("【未知錯誤】建議點擊該任務的「查看網頁日誌」檢查具體紅字報錯行。",
-                   "【未知错误】建议点击该任务的“查看网页日志”检查具体红字报错行。",
-                   "[Unknown Error] Tap 'Open Web Log' on the run to inspect the exact error line.")
+        return l.t("【未知錯誤】請點擊「網頁日誌」檢查紅字報錯行。",
+                   "【未知错误】请点击“网页日志”检查红字报错行。",
+                   "[Unknown Error] Tap 'Web Log' to inspect the error line.")
     }
 
     private func fetchRepoPublicKey() async throws -> (String, Data) {
@@ -474,6 +651,7 @@ enum Blake2b192 {
 struct ContentView: View {
     @StateObject private var vm = BuilderViewModel()
     @State private var showGuide = false
+    @State private var showProfiles = false
 
     var body: some View {
         NavigationStack {
@@ -496,6 +674,15 @@ struct ContentView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showProfiles = true } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "folder.badge.gearshape")
+                            Text("\(vm.savedProfiles.count)").font(.caption).bold()
+                        }
+                        .foregroundStyle(.cyan)
+                    }
+                }
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 6) {
                         Image(systemName: "cpu.fill").foregroundStyle(.cyan)
@@ -513,6 +700,9 @@ struct ContentView: View {
             .sheet(isPresented: $showGuide) {
                 GuideSheetView(l: vm.l)
             }
+            .sheet(isPresented: $showProfiles) {
+                ProfilesManagerView(vm: vm)
+            }
             .task { await vm.refreshStatus() }
         }
     }
@@ -523,14 +713,14 @@ struct ContentView: View {
                 HStack(spacing: 8) {
                     Text(vm.l.t("雲端 ARM64 自動構建控制台", "云端 ARM64 自动构建控制台", "Cloud ARM64 Build Console"))
                         .font(.headline).bold().foregroundStyle(.white)
-                    Text("v\(kCurrentAppVersion)")
+                    Text("v" + kCurrentAppVersion)
                         .font(.caption2).bold()
                         .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(Color.cyan.opacity(0.25))
                         .foregroundStyle(.cyan)
                         .clipShape(Capsule())
                 }
-                Text(vm.l.t("無需電腦 · 端對端公鑰加密 · 智能錯誤診斷", "无需电脑 · 端对端公钥加密 · 智能错误诊断", "Zero-PC · E2E Encrypted · Smart Diagnostics"))
+                Text(vm.l.t("無需電腦 · 自動記憶配置 · 20秒自動輪詢", "无需电脑 · 自动记忆配置 · 20秒自动轮询", "Zero-PC · Auto Profiles · 20s Auto-Poll"))
                     .font(.caption).foregroundStyle(.cyan.opacity(0.85))
             }
             Spacer()
@@ -586,13 +776,13 @@ struct ContentView: View {
         .pickerStyle(.segmented)
     }
     private var githubCard: some View {
-        TechCard(title: vm.l.t("01 · GitHub 雲端憑證（自動加密保存）", "01 · GitHub 云端凭证（自动加密保存）", "01 · GitHub Cloud Credentials"), icon: "key.shield.fill") {
-            LabeledField(label: vm.l.t("構建倉庫（填寫你自己 Fork 的 NX2Apple）", "构建仓库（填写你自己 Fork 的 NX2Apple）", "Builder Repo (Your own Fork of NX2Apple)"),
+        TechCard(title: vm.l.t("01 · GitHub 雲端憑證", "01 · GitHub 云端凭证", "01 · GitHub Credentials"), icon: "key.shield.fill") {
+            LabeledField(label: vm.l.t("構建倉庫 (Fork 的 NX2Apple)", "构建仓库 (Fork 的 NX2Apple)", "Builder Repo (Forked NX2Apple)"),
                          placeholder: "your-name/NX2Apple", text: $vm.builderRepo)
-            LabeledField(label: vm.l.t("私人成品倉庫 (Target Private Repo)", "私人成品仓库 (Target Private Repo)", "Target Private Repository"),
+            LabeledField(label: vm.l.t("私人成品倉庫 (Target Private Repo)", "私人成品仓库 (Target Private Repo)", "Target Private Repo"),
                          placeholder: "your-name/your-private-repo", text: $vm.targetRepo)
             VStack(alignment: .leading, spacing: 6) {
-                Text("GitHub PAT Token (repo + workflow)").font(.caption).foregroundStyle(.secondary)
+                Text("GitHub PAT Token").font(.caption).foregroundStyle(.secondary)
                 HStack {
                     SecureField("ghp_xxxxxxxxxxxxxxxxxxxx", text: $vm.githubToken)
                         .textFieldStyle(.plain)
@@ -633,9 +823,9 @@ struct ContentView: View {
                 .tint(.purple.opacity(0.35))
                 .disabled(vm.isWorking)
             }
-            Text(vm.l.t("⚠️ 合規提醒：成品倉庫請務必設為 Private；請合理使用雲端算力，勿公開分享遊戲檔案或版權金鑰。",
-                        "⚠️ 合规提醒：成品仓库请务必设为 Private；请合理使用云端算力，勿公开分享游戏文件或版权密钥。",
-                        "⚠️ Notice: Keep target repo Private; use cloud runners responsibly & never share copyrighted files."))
+            Text(vm.l.t("⚠️ 成品倉庫請務必設為 Private；切勿公開分享遊戲檔案或版權金鑰。",
+                        "⚠️ 成品仓库请务必设为 Private；切勿公开分享游戏文件或版权密钥。",
+                        "⚠️ Keep target repo Private; never share copyrighted files or keys."))
                 .font(.caption2)
                 .foregroundStyle(.orange.opacity(0.9))
         }
@@ -643,6 +833,31 @@ struct ContentView: View {
 
     private var buildConfigCard: some View {
         TechCard(title: vm.l.t("02 · 構建模式與資源配置", "02 · 构建模式与资源配置", "02 · Build Mode & Game Assets"), icon: "slider.horizontal.3") {
+            if !vm.savedProfiles.isEmpty {
+                Menu {
+                    ForEach(vm.savedProfiles) { prof in
+                        Button {
+                            vm.applyProfile(prof)
+                        } label: {
+                            Text(prof.releaseTag + " (" + prof.mode.title(vm.l) + ")")
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: "clock.arrow.circlepath").foregroundStyle(.cyan)
+                        Text(vm.l.t("📂 快速回填歷史遊戲配置 (\(vm.savedProfiles.count) 筆)",
+                                    "📂 快速回填历史游戏配置 (\(vm.savedProfiles.count) 笔)",
+                                    "📂 Load Saved Game Profile (\(vm.savedProfiles.count))"))
+                            .font(.caption).bold().foregroundStyle(.cyan)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(.cyan)
+                    }
+                    .padding(10)
+                    .background(Color.cyan.opacity(0.14))
+                    .cornerRadius(10)
+                }
+            }
+
             VStack(alignment: .leading, spacing: 6) {
                 Text(vm.l.t("選擇輸出模式", "选择输出模式", "Output Target Mode")).font(.caption).foregroundStyle(.secondary)
                 Picker("Mode", selection: $vm.selectedMode) {
@@ -662,9 +877,9 @@ struct ContentView: View {
             }
 
             if vm.selectedMode.needsGameInputs {
-                LabeledField(label: vm.l.t("版本標籤 · RELEASE_TAG（每隻遊戲用不同代號）", "版本标签 · RELEASE_TAG（每款游戏用不同代号）", "Release Tag · RELEASE_TAG (Unique per game)"),
-                             placeholder: "mario-v1", text: $vm.releaseTag)
-                LabeledField(label: vm.l.t("遊戲主連結 · GAME_URL_1（必填真實直鏈，推薦 Buzzheavier）", "游戏主链接 · GAME_URL_1（必填真实直链，推荐 Buzzheavier）", "Main Game URL · GAME_URL_1 (Direct link, e.g. Buzzheavier)"),
+                LabeledField(label: vm.l.t("版本標籤 · RELEASE_TAG（自動過濾空格）", "版本标签 · RELEASE_TAG（自动过滤空格）", "Release Tag · RELEASE_TAG (Auto-sanitized)"),
+                             placeholder: "silksong-v1", text: $vm.releaseTag)
+                LabeledField(label: vm.l.t("遊戲主連結 · GAME_URL_1（推薦 Buzzheavier 直鏈）", "游戏主链接 · GAME_URL_1（推荐 Buzzheavier 直链）", "Main Game URL · GAME_URL_1 (Direct link)"),
                              placeholder: "https://...", text: $vm.gameUrl1, allowPaste: true)
                 LabeledField(label: vm.l.t("分卷第2檔 · GAME_URL_2（無則保持 none）", "分卷第2档 · GAME_URL_2（无则保持 none）", "Split Part 2 · GAME_URL_2 (Optional)"),
                              placeholder: "none", text: $vm.gameUrl2, allowPaste: true)
@@ -679,7 +894,6 @@ struct ContentView: View {
             }
         }
     }
-
     private var launchButtonCard: some View {
         VStack(spacing: 10) {
             Button {
@@ -692,7 +906,7 @@ struct ContentView: View {
                         Image(systemName: "bolt.fill")
                     }
                     Text(vm.isWorking
-                         ? vm.l.t("正在加密參數並點火...", "正在加密参数并点火...", "Encrypting & Dispatching...")
+                         ? vm.l.t("正在體檢、加密並點火...", "正在体检、加密并点火...", "Preflight, Encrypting & Dispatching...")
                          : vm.l.t("一鍵加密並啟動雲端構建", "一键加密并启动云端构建", "Encrypt & Start Cloud Build"))
                         .bold()
                 }
@@ -733,12 +947,20 @@ struct ContentView: View {
             }
         }
     }
+
     private var statusAndAssetsCard: some View {
         TechCard(title: vm.l.t("03 · 雲端構建任務與成品下載", "03 · 云端构建任务与成品下载", "03 · Cloud Tasks & Downloads"), icon: "arrow.down.doc.fill") {
+            Toggle(isOn: $vm.autoPolling) {
+                Text(vm.l.t("編譯進行中每 20 秒自動刷新進度", "编译进行中每 20 秒自动刷新进度", "Auto-refresh every 20s while running"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .tint(.cyan)
+            .onChange(of: vm.autoPolling) { _, _ in vm.startPollingIfNeeded() }
+
             Button {
                 Task { await vm.refreshStatus() }
             } label: {
-                Label(vm.l.t("刷新最新任務進度與下載清單", "刷新最新任务进度与下载清单", "Refresh Status & Download Links"), systemImage: "arrow.clockwise")
+                Label(vm.l.t("立即刷新任務進度與下載清單", "立即刷新任务进度与下载清单", "Refresh Status & Download Links"), systemImage: "arrow.clockwise")
                     .font(.subheadline).bold()
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
@@ -820,6 +1042,7 @@ struct RunRowView: View {
         .cornerRadius(10)
     }
 }
+
 struct TechCard<Content: View>: View {
     let title: String
     let icon: String
@@ -895,64 +1118,225 @@ struct StatusBadge: View {
             .clipShape(Capsule())
     }
 }
+struct ProfilesManagerView: View {
+    @ObservedObject var vm: BuilderViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var searchText = ""
+    @State private var editingProfile: BuildProfile? = nil
+    @State private var showBackupAlert = false
+    @State private var backupNote = ""
 
+    var filtered: [BuildProfile] {
+        if searchText.isEmpty { return vm.savedProfiles }
+        return vm.savedProfiles.filter {
+            $0.releaseTag.localizedCaseInsensitiveContains(searchText) ||
+            $0.targetRepo.localizedCaseInsensitiveContains(searchText)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 10) {
+                        Button {
+                            UIPasteboard.general.string = vm.exportProfilesJSON()
+                            backupNote = vm.l.t("已複製全部配置 JSON 至剪貼板！", "已复制全部配置 JSON 至剪贴板！", "All profiles JSON copied!")
+                            showBackupAlert = true
+                        } label: {
+                            Label(vm.l.t("備份全部配置", "备份全部配置", "Export All"), systemImage: "square.and.arrow.up")
+                                .font(.caption).bold()
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.cyan)
+
+                        Button {
+                            if let clip = UIPasteboard.general.string, vm.importProfilesJSON(clip) {
+                                backupNote = vm.l.t("成功從剪貼板還原配置！", "成功从剪贴板还原配置！", "Profiles restored from clipboard!")
+                            } else {
+                                backupNote = vm.l.t("剪貼板無有效配置 JSON", "剪贴板无有效配置 JSON", "No valid JSON in clipboard")
+                            }
+                            showBackupAlert = true
+                        } label: {
+                            Label(vm.l.t("從剪貼板還原", "从剪贴板还原", "Import JSON"), systemImage: "square.and.arrow.down")
+                                .font(.caption).bold()
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.green)
+                    }
+                }
+
+                if filtered.isEmpty {
+                    Text(vm.l.t("尚無已儲存的遊戲配置，啟動一次構建後會自動記錄於此。",
+                                "尚无已保存的游戏配置，启动一次构建后会自动记录于此。",
+                                "No saved profiles yet. Profiles auto-save whenever you start a build."))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(filtered) { prof in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(prof.releaseTag).font(.headline).foregroundStyle(.cyan)
+                                Spacer()
+                                Text(prof.mode.title(vm.l)).font(.caption2).foregroundStyle(.secondary)
+                            }
+                            if !prof.targetRepo.isEmpty {
+                                Text("Repo: " + prof.targetRepo).font(.caption2).foregroundStyle(.gray)
+                            }
+                            Text(prof.gameUrl1).font(.caption2).lineLimit(1).foregroundStyle(.white.opacity(0.8))
+
+                            HStack(spacing: 10) {
+                                Button {
+                                    vm.applyProfile(prof)
+                                    dismiss()
+                                } label: {
+                                    Label(vm.l.t("載入使用", "载入使用", "Load"), systemImage: "arrow.uturn.left.circle.fill")
+                                        .font(.caption2).bold()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.cyan.opacity(0.3))
+
+                                Button {
+                                    editingProfile = prof
+                                } label: {
+                                    Label(vm.l.t("檢視 / 修改項目", "查看 / 修改项目", "Inspect / Edit"), systemImage: "pencil.circle")
+                                        .font(.caption2)
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.orange)
+
+                                Spacer()
+
+                                Button(role: .destructive) {
+                                    vm.deleteProfile(prof)
+                                } label: {
+                                    Image(systemName: "trash").font(.caption)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .searchable(text: $searchText, prompt: vm.l.t("搜尋標籤或倉庫...", "搜索标签或仓库...", "Search tag or repo..."))
+            .navigationTitle(vm.l.t("歷史配置管理庫", "历史配置管理库", "Saved Build Profiles"))
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(vm.l.t("完成", "完成", "Done")) { dismiss() }
+                }
+            }
+            .sheet(item: $editingProfile) { item in
+                ProfileDetailEditor(profile: item, l: vm.l) { updated in
+                    vm.updateProfile(updated)
+                }
+            }
+            .alert(backupNote, isPresented: $showBackupAlert) {
+                Button("OK", role: .cancel) {}
+            }
+        }
+    }
+}
+struct ProfileDetailEditor: View {
+    @State var profile: BuildProfile
+    let l: L10n
+    var onSave: (BuildProfile) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(header: Text(l.t("基本配置（點擊圖示可單獨複製或貼上）", "基本配置（点击图标可单独复制或贴上）", "Basic Settings (Tap icons to copy/paste)"))) {
+                    editRow(title: "RELEASE_TAG", text: $profile.releaseTag)
+                    editRow(title: "TARGET_REPO", text: $profile.targetRepo)
+                    Picker(l.t("輸出模式", "输出模式", "Build Mode"), selection: $profile.mode) {
+                        ForEach(BuildMode.allCases) { m in
+                            Text(m.title(l)).tag(m)
+                        }
+                    }
+                }
+                Section(header: Text(l.t("資源連結與參數（逐項檢視與修改）", "资源链接与参数（逐项查看与修改）", "Asset URLs & Secrets"))) {
+                    editRow(title: "GAME_URL_1", text: $profile.gameUrl1)
+                    editRow(title: "GAME_URL_2", text: $profile.gameUrl2)
+                    editRow(title: "UPDATE_URL", text: $profile.updateUrl)
+                    editRow(title: "DLC_URL", text: $profile.dlcUrl)
+                    editRow(title: "PROD_KEYS_URL", text: $profile.keysUrl)
+                    editRow(title: "GAME_ZIP_PASS", text: $profile.zipPass)
+                }
+            }
+            .navigationTitle(profile.releaseTag)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(l.t("取消", "取消", "Cancel")) { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(l.t("儲存修改", "保存修改", "Save")) {
+                        onSave(profile)
+                        dismiss()
+                    }
+                    .bold()
+                }
+            }
+        }
+    }
+
+    private func editRow(title: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.caption).bold().foregroundStyle(.cyan)
+                Spacer()
+                Button {
+                    UIPasteboard.general.string = text.wrappedValue
+                } label: {
+                    Label(l.t("複製", "复制", "Copy"), systemImage: "doc.on.doc")
+                        .font(.caption2)
+                }
+                .buttonStyle(.borderless)
+
+                Button {
+                    if let clip = UIPasteboard.general.string { text.wrappedValue = clip }
+                } label: {
+                    Label(l.t("貼上", "贴上", "Paste"), systemImage: "doc.on.clipboard")
+                        .font(.caption2)
+                }
+                .buttonStyle(.borderless)
+            }
+            TextField(title, text: text)
+                .font(.footnote)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+        }
+        .padding(.vertical, 2)
+    }
+}
 struct GuideSheetView: View {
     let l: L10n
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    step("1", l.t("準備個人倉庫（只需一次）", "准备个人仓库（只需一次）", "Prepare Personal Repos (Once)"),
-                         l.t("• 前往 GitHub 搜尋原作者 LNPANDY/NX2Apple 並點擊 Fork 到你自己帳號下（保持 Public 可享無限免費 Actions 時數）。\n• 另外新建一個 Private（私人）倉庫，專門接收編譯好的遊戲成品。",
-                             "• 前往 GitHub 搜索原作者 LNPANDY/NX2Apple 并点击 Fork 到你自己账号下（保持 Public 可享无限免费 Actions 时长）。\n• 另外新建一个 Private（私人）仓库，专门接收编译好的游戏成品。",
-                             "• Fork LNPANDY/NX2Apple to your own GitHub account (keep Public for free unlimited Actions minutes).\n• Create a separate Private repository to store your compiled game releases."))
-                    step("2", l.t("取得 GitHub PAT Token（支援兩種）", "取得 GitHub PAT Token（支持两种）", "Get GitHub PAT Token (2 Options)"),
-                         l.t("前往 GitHub Settings -> Developer settings -> Personal access tokens，任選一種建立並貼入第 1 區儲存：\n• 方式 A（Fine-grained 精細權限，推薦）：授權範圍選取你 Fork 的 NX2Apple 與私人成品倉庫，並在 Repository permissions 加入 Actions、Secrets、Contents、Workflows 四項（全部設為 Read and write）。\n• 方式 B（Classic 傳統權限）：直接勾選 repo 與 workflow 兩項即可。",
-                             "前往 GitHub Settings -> Developer settings -> Personal access tokens，任选一种新建并贴入第 1 区保存：\n• 方式 A（Fine-grained 精细权限，推荐）：授权范围选取你 Fork 的 NX2Apple 与私人成品仓库，并在 Repository permissions 加入 Actions、Secrets、Contents、Workflows 四项（全部设为 Read and write）。\n• 方式 B（Classic 传统权限）：直接勾选 repo 与 workflow 两项即可。",
-                             "In GitHub Settings -> Developer settings -> Personal access tokens, create either type and save in Section 1:\n• Option A (Fine-grained, Recommended): Select your forked NX2Apple & target repos, and set Actions, Secrets, Contents, and Workflows to Read and write.\n• Option B (Classic): Check 'repo' and 'workflow' scopes."))
-                    step("3", l.t("一鍵部署雲端工作流 (.yml)", "一键部署云端工作流 (.yml)", "One-Tap Deploy Workflows (.yml)"),
-                         l.t("填好你 Fork 的倉庫名稱與 Token 後，點擊第 1 區的「一鍵部署工作流」，App 會自動將 4 個雲端編譯腳本寫入你的倉庫。",
-                             "填好你 Fork 的仓库名称与 Token 后，点击第 1 区的“一键部署工作流”，App 会自动将 4 个云端编译脚本写入你的仓库。",
-                             "After entering your forked repo & Token, tap 'Deploy Workflows' in Section 1 to automatically install all 4 cloud build scripts."))
-                    step("4", l.t("🔗 下載連結要求與網盤建議（必讀）", "🔗 下载链接要求与网盘建议（必读）", "🔗 Direct Download Link Rules & Tips"),
-                         l.t("• 必須使用真實檔案直鏈（Direct Link）：雲端透過 curl 拉取，若填入網頁預覽頁會下載到 HTML 並失敗。\n• 實測推薦：測試期間實測 Buzzheavier (buzzheavier.com) 真實直鏈速度與穩定度最佳（請在下載頁面觸發下載後從瀏覽器下載管理員複製真實檔案直鏈，而非分享網頁網址）。\n• 其他網址限制：Google Drive（大檔有掃描確認頁）、Mega、MediaFire、百度網盤等均不支援直接 curl 下載。\n• 免責聲明（頭盔）：上述第三方網盤僅作技術相容性測試參考，與本專案無任何關聯；第三方服務之穩定性與連結有效期由服務商決定，請僅用於傳輸個人合法備份。",
-                             "• 必须使用真实文件直链（Direct Link）：云端通过 curl 拉取，若填入网页预览页会下载到 HTML 并失败。\n• 实测推荐：测试期间实测 Buzzheavier (buzzheavier.com) 真实直链速度与稳定度最佳（请在下载页面触发下载后从浏览器下载管理器复制真实文件直链，而非分享网页网址）。\n• 其他网址限制：Google Drive（大文件有扫描确认页）、Mega、MediaFire、百度网盘等均不支持直接 curl 下载。\n• 免责声明：上述第三方网盘仅作技术兼容性测试参考，与本开源项目无任何关联；第三方服务的稳定性与链接有效期由服务商决定，请仅用于传输个人合法备份。",
-                             "• True Direct Links Only: Runner fetches via curl; web landing pages download HTML and fail.\n• Tested Host: Tested with Buzzheavier (buzzheavier.com) direct file URLs for great speed and stability (copy the actual file URL from your browser's download manager, not the landing page).\n• Unsupported Hosts: Google Drive (large-file scan warning), Mega, MediaFire, Baidu, etc. block direct curl.\n• Disclaimer: Third-party hosts are mentioned purely for technical reference and are unaffiliated with this project. Use only your own legal backups."))
-                    step("5", l.t("🛠️ 常見問題排解（FAQ）", "🛠️ 常见问题排解（FAQ）", "🛠️ Troubleshooting FAQ"),
-                         l.t("• 報 HTTP 403 權限錯誤：檢查 Fine-grained Token 是否同時勾選了構建倉庫與成品倉庫，並開啟 Workflows / Contents 寫入權限。\n• 共享殼提示「更新數據 / 無法啟動」：請確認選擇「共享殼熱載入」模式（自動合併 DMMSLTR1 著色器尾部），並將 Frameworks 與 games 兩個資料夾放入共享殼 Documents 目錄，且已在 App 內導入 .p12 證書。\n• 安裝 .ipa 提示壓縮檔不完整：本工作流已內置 codesign 與標準 7z 打包；若仍失敗請檢查網絡是否下載中斷。",
-                             "• 报 HTTP 403 权限错误：检查 Fine-grained Token 是否同时勾选了构建仓库与成品仓库，并开启 Workflows / Contents 写入权限。\n• 共享壳提示“更新数据 / 无法启动”：请确认选择“共享壳热加载”模式（自动合并 DMMSLTR1 着色器尾部），并将 Frameworks 与 games 两个文件夹放入共享壳 Documents 目录，且已在 App 内导入 .p12 证书。\n• 安装 .ipa 提示压缩包不完整：本工作流已内置 codesign 与标准 7z 打包；若仍失败请检查网络是否下载中断。",
-                             "• HTTP 403 Error: Ensure your Token includes both builder & target repos with Workflows & Contents write access.\n• Shared Shell 'Update Data' Prompt: Use 'Shared Shell Hotload' mode (auto-merges DMMSLTR1 trailer), place both Frameworks & games folders into Documents, and import your .p12 certificate.\n• Corrupt IPA Error: Ensure download completed fully without browser interruption."))
-                    step("6", l.t("⚠️ 平台合規與版權提醒", "⚠️ 平台合规与版权提醒", "⚠️ Compliance & Copyright Notice"),
-                         l.t("• 請勿將成品倉庫設為 Public，亦切勿在公開倉庫分享任何遊戲本體或金鑰檔案。\n• 善用雲端快取（每款遊戲填寫獨立 RELEASE_TAG，最多保留 4 款快取，重編僅需約 4 分鐘），合理使用 GitHub Actions 免費算力。",
-                             "• 请勿将成品仓库设为 Public，亦切勿在公开仓库分享任何游戏本体或密钥文件。\n• 善用云端缓存（每款游戏填写独立 RELEASE_TAG，最多保留 4 款缓存，重编仅需约 4 分钟），合理使用 GitHub Actions 免费算力。",
-                             "• Never set your release repo to Public or share copyrighted game/key files.\n• Use unique RELEASE_TAGs (caches up to 4 games for ~4-min rebuilds) and use GitHub Actions compute responsibly."))
+            List {
+                Section(l.t("1 · 倉庫與 Token", "1 · 仓库与 Token", "1 · Repos & Token")) {
+                    Text(l.t("Fork 原作者 LNPANDY/NX2Apple (Public)，另建 Private 成品倉庫。填入支援 repo/workflow 的 PAT Token 後點「一鍵部署工作流」。",
+                             "Fork 原作者 LNPANDY/NX2Apple (Public)，另建 Private 成品仓库。填入支持 repo/workflow 的 PAT Token 后点“一键部署工作流”。",
+                             "Fork LNPANDY/NX2Apple (Public) & create a Private release repo. Save PAT Token & tap Deploy Workflows."))
                 }
-                .padding()
+                Section(l.t("2 · 直鏈限制與免責", "2 · 直链限制与免责", "2 · Direct Links & Notice")) {
+                    Text(l.t("必須使用真實直鏈（實測推薦 Buzzheavier，Google Drive / Mega 等網頁預覽頁無效）。第三方網盤僅作技術參考，請僅用個人合法備份。",
+                             "必须使用真实直链（实测推荐 Buzzheavier，Google Drive / Mega 等网页预览页无效）。第三方网盘仅作技术参考，请仅用个人合法备份。",
+                             "Use true direct links (Buzzheavier tested; Google Drive/Mega preview pages fail). Third-party hosts are unaffiliated; use legal backups only."))
+                }
+                Section(l.t("3 · 歷史檔案與排錯", "3 · 历史档案与排错", "3 · Profiles & FAQ")) {
+                    Text(l.t("每次啟動會自動記憶配置，可於左上角資料夾分頁檢視、修改或備份 JSON。報 403 請查權限；報 422 已自動處理空倉庫與空格。",
+                             "每次启动会自动记忆配置，可于左上角文件夹分页查看、修改或备份 JSON。报 403 请查权限；报 422 已自动处理空仓库与空格。",
+                             "Builds auto-save to top-left Profiles manager for editing/backup. Check permissions on 403; empty repos & spaces are auto-handled."))
+                }
             }
-            .navigationTitle(l.t("使用教學與問題排解", "使用教学与问题排解", "User Guide & FAQ"))
+            .navigationTitle(l.t("使用教學", "使用教学", "User Guide"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(l.t("完成", "完成", "Done")) { dismiss() }
                 }
             }
         }
-    }
-
-    private func step(_ num: String, _ title: String, _ desc: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(num).font(.headline).bold()
-                .frame(width: 28, height: 28)
-                .background(Color.cyan.opacity(0.25))
-                .foregroundStyle(.cyan).clipShape(Circle())
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.subheadline).bold()
-                Text(desc).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .padding().frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.05)).cornerRadius(12)
     }
 }
 
@@ -970,4 +1354,3 @@ enum KeychainHelper {
         return String(data: data, encoding: .utf8)
     }
 }
-
