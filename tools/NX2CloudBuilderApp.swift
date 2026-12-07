@@ -2,7 +2,7 @@ import SwiftUI
 import Security
 import TweetNacl
 
-let kCurrentAppVersion = "2.3.0"
+let kCurrentAppVersion = "2.3.1"
 
 @main
 struct NX2CloudBuilderApp: App {
@@ -56,7 +56,7 @@ enum BuildMode: String, CaseIterable, Identifiable, Codable {
     func subtitle(_ l: L10n) -> String {
         switch self {
         case .hotload:
-            return l.t("適合多遊戲統一管理，自動合併 DMMSLTR1 著色器", "适合多游戏统一管理，自动合并 DMMSLTR1 着色器", "Best for multi-game shell, auto-merges DMMSLTR1 shaders")
+            return l.t("完整編譯著色器並合併至 IMG，適合多遊戲共享殼", "完整编译着色器并合并至 IMG，适合多游戏共享壳", "Compiles full Metal shaders into merged IMG for Shared Shell")
         case .standalone:
             return l.t("適合 15GB+ 超大型遊戲，直接匯入 LiveContainer", "适合 15GB+ 超大型游戏，直接导入 LiveContainer", "Best for 15GB+ games, import directly into LiveContainer")
         case .shellOnly:
@@ -553,9 +553,9 @@ class BuilderViewModel: ObservableObject {
                        "[401 Unauthorized] Regenerate your PAT Token and save it.")
         }
         if low.contains("cannot open the file as archive") || low.contains("curl: (22)") || low.contains("curl: (6)") {
-            return l.t("【下載連結無效】雲端無法解壓，請勿貼入網頁預覽頁，建議改用 Buzzheavier 真實直鏈。",
-                       "【下载链接无效】云端无法解压，请勿贴入网页预览页，建议改用 Buzzheavier 真实直链。",
-                       "[Bad Link] Extraction failed. Use a direct file URL (e.g. Buzzheavier), not a web page.")
+            return l.t("【下載連結無效】雲端無法解壓，請勿貼入網頁預覽頁，建議改用支持直鏈的服務。",
+                       "【下载链接无效】云端无法解压，请勿贴入网页预览页，建议改用支持直链的服务。",
+                       "[Bad Link] Extraction failed. Use a true direct file URL, not a web landing page.")
         }
         if low.contains("404") || (low.contains("workflow") && low.contains("not found")) {
             return l.t("【找不到工作流 404】請檢查倉庫名稱並先按「一鍵部署工作流」。",
@@ -916,7 +916,7 @@ struct ContentView: View {
             if vm.selectedMode.needsGameInputs {
                 LabeledField(label: vm.l.t("版本標籤 · RELEASE_TAG（自動過濾空格）", "版本标签 · RELEASE_TAG（自动过滤空格）", "Release Tag · RELEASE_TAG (Auto-sanitized)"),
                              placeholder: "silksong-v1", text: $vm.releaseTag)
-                LabeledField(label: vm.l.t("遊戲主連結 · GAME_URL_1（推薦 Buzzheavier 直鏈）", "游戏主链接 · GAME_URL_1（推荐 Buzzheavier 直链）", "Main Game URL · GAME_URL_1 (Direct link)"),
+                LabeledField(label: vm.l.t("遊戲主連結 · GAME_URL_1（必須真實檔案直鏈）", "游戏主链接 · GAME_URL_1（必须真实文件直链）", "Main Game URL · GAME_URL_1 (Direct file link)"),
                              placeholder: "https://...", text: $vm.gameUrl1, allowPaste: true)
                 LabeledField(label: vm.l.t("分卷第2檔 · GAME_URL_2（無則保持 none）", "分卷第2档 · GAME_URL_2（无则保持 none）", "Split Part 2 · GAME_URL_2 (Optional)"),
                              placeholder: "none", text: $vm.gameUrl2, allowPaste: true)
@@ -1357,17 +1357,17 @@ struct GuideSheetView: View {
                              "Fork LNPANDY/NX2Apple (Public) & create a Private release repo. Save PAT Token & tap Deploy Workflows."))
                 }
                 Section(l.t("2 · 直鏈限制與免責", "2 · 直链限制与免责", "2 · Direct Links & Notice")) {
-                    Text(l.t("必須使用真實直鏈（實測推薦 Buzzheavier，Google Drive / Mega 等網頁預覽頁無效）。第三方網盤僅作技術參考，請僅用個人合法備份。",
-                             "必须使用真实直链（实测推荐 Buzzheavier，Google Drive / Mega 等网页预览页无效）。第三方网盘仅作技术参考，请仅用个人合法备份。",
-                             "Use true direct links (Buzzheavier tested; Google Drive/Mega preview pages fail). Third-party hosts are unaffiliated; use legal backups only."))
+                    Text(l.t("必須使用真實直鏈（避免需要網頁點擊或掃描確認的網盤分享頁）。第三方託管服務僅作技術相容性測試參考，與本工具無關，請僅使用個人合法備份。",
+                             "必须使用真实直链（避免需要网页点击或扫描确认的网盘分享页）。第三方托管服务仅作技术兼容性测试参考，与本工具无关，请仅使用个人合法备份。",
+                             "Use true direct file links (landing pages fail). Third-party hosts are unaffiliated technical references; use legal backups only."))
                 }
-                Section(l.t("3 · 歷史檔案與排錯", "3 · 历史档案与排错", "3 · Profiles & FAQ")) {
-                    Text(l.t("每次啟動會自動記憶配置，可於左上角資料夾分頁檢視、修改或備份 JSON。報 403 請查權限；報 422 已自動處理空倉庫與空格。",
-                             "每次启动会自动记忆配置，可于左上角文件夹分页查看、修改或备份 JSON。报 403 请查权限；报 422 已自动处理空仓库与空格。",
-                             "Builds auto-save to top-left Profiles manager for editing/backup. Check permissions on 403; empty repos & spaces are auto-handled."))
+                Section(l.t("3 · 共享殼匯入與避坑指南", "3 · 共享壳导入与避坑指南", "3 · Shared Shell & Tips")) {
+                    Text(l.t("• 匯入 Frameworks 與 games 後，請先至共享殼設定匯入 .p12 證書進行本地簽名。\n• 切換不同遊戲前，請先上滑徹底關閉共享殼後台再重開，避免跨遊戲框架殘留閃退。\n• 每次啟動會自動記憶配置至左上角資料夾分頁。",
+                             "• 导入 Frameworks 与 games 后，请先至共享壳设置导入 .p12 证书进行本地签名。\n• 切换不同游戏前，请先上滑彻底关闭共享壳后台再重开，避免跨游戏框架残留闪退。\n• 每次启动会自动记忆配置至左上角文件夹分页。",
+                             "• Import your .p12 certificate in Shared Shell Settings to sign Frameworks locally.\n• Force-close the Shared Shell app before switching to a different game.\n• Builds auto-save to the top-left Profiles manager."))
                 }
             }
-            .navigationTitle(l.t("使用教學", "使用教学", "User Guide"))
+            .navigationTitle(l.t("使用教學與排錯", "使用教学与排错", "User Guide & FAQ"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(l.t("完成", "完成", "Done")) { dismiss() }
