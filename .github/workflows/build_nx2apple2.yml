@@ -198,7 +198,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist_pkg/Frameworks dist_pkg/games
-          find build_out game_in -type d -name "DmGame*.framework" -exec cp -R {} dist_pkg/Frameworks/ \;
+          cp -R build_out/shell_fw/DmGame*.framework dist_pkg/Frameworks/
+          rm -rf dist_pkg/Frameworks/DmGame*.framework/_CodeSignature dist_pkg/Frameworks/DmGame*.framework/Headers dist_pkg/Frameworks/DmGame*.framework/Modules dist_pkg/Frameworks/DmGame*.framework/*.tbd
 
           "$RUNNER_TEMP/venv/bin/python" - << 'EOF'
           import os, re, json, glob, struct, shutil, pathlib
