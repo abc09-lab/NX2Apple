@@ -103,10 +103,6 @@ class BuilderViewModel: ObservableObject {
 
     var l: L10n { L10n(lang: appLang) }
 
-    private var apiRoot: String {
-        ["https:/", "https://github.com", "repos"].joined(separator: "/")
-    }
-
     init() {
         githubToken = KeychainHelper.load(key: "gh_pat") ?? ""
     }
@@ -114,6 +110,64 @@ class BuilderViewModel: ObservableObject {
     func saveToken() {
         KeychainHelper.save(key: "gh_pat", value: githubToken.trimmingCharacters(in: .whitespacesAndNewlines))
         statusLog = l.t("Token 已安全加密存入 iOS 鑰匙圈", "Token 已安全加密存入 iOS 钥匙圈", "Token securely saved to iOS Keychain")
+    }
+    private var apiRoot: String {
+        let host = ["api", "github", "com"].joined(separator: ".")
+        return "https://\(host)/repos"
+    }
+
+    private var templateRoot: String {
+        let host = ["raw", "githubusercontent", "com"].joined(separator: ".")
+        return "https://\(host)/abc09-lab/NX2CloudBuilder/main/templates"
+    }
+
+    func deployWorkflows() async {
+        guard !githubToken.isEmpty, !builderRepo.isEmpty else {
+            statusLog = l.t("請先填寫構建倉庫與 Token", "请先填写构建仓库与 Token", "Please enter Builder Repo & Token first")
+            return
+        }
+        saveToken()
+        isWorking = true
+        defer { isWorking = false }
+
+        let files = ["build_nx2apple.yml", "build_nx2apple2.yml", "build_nx2apple_shell.yml"]
+        do {
+            for (idx, file) in files.enumerated() {
+                statusLog = l.t("正在部署工作流 (\(idx + 1)/3): \(file)...",
+                                "正在部署工作流 (\(idx + 1)/3): \(file)...",
+                                "Deploying workflow (\(idx + 1)/3): \(file)...")
+                guard let tplUrl = URL(string: "\(templateRoot)/\(file)") else { continue }
+                let (tplData, tplResp) = try await URLSession.shared.data(from: tplUrl)
+                guard (tplResp as? HTTPURLResponse)?.statusCode == 200 else {
+                    throw NSError(domain: "Template", code: 404, userInfo: [NSLocalizedDescriptionKey: "找不到模板 \(file)"])
+                }
+
+                let targetUrl = URL(string: "\(apiRoot)/\(builderRepo)/contents/.github/workflows/\(file)")!
+                var existingSha: String? = nil
+                if let (getData, getResp) = try? await authorizedRequest(url: targetUrl),
+                   (getResp as? HTTPURLResponse)?.statusCode == 200,
+                   let json = try? JSONSerialization.jsonObject(with: getData) as? [String: Any] {
+                    existingSha = json["sha"] as? String
+                }
+
+                var payload: [String: Any] = [
+                    "message": "Setup \(file) via NX2CloudBuilder",
+                    "content": tplData.base64EncodedString()
+                ]
+                if let sha = existingSha { payload["sha"] = sha }
+
+                var req = URLRequest(url: targetUrl)
+                req.httpMethod = "PUT"
+                req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+                _ = try await authorizedRequest(request: req)
+            }
+            statusLog = l.t("3 個雲端工作流已自動部署至你的倉庫！",
+                            "3 个云端工作流已自动部署至你的仓库！",
+                            "All 3 workflows deployed to your repository!")
+            await refreshStatus()
+        } catch {
+            statusLog = l.t("部署失敗：", "部署失败：", "Deploy failed: ") + error.localizedDescription
+        }
     }
 
     func startCloudBuild() async {
