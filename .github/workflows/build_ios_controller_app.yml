@@ -43,8 +43,8 @@ jobs:
               settings:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.nx2apple.cloudbuilder
-                  MARKETING_VERSION: "2.2.0"
-                  CURRENT_PROJECT_VERSION: "220"
+                  MARKETING_VERSION: "2.3.0"
+                  CURRENT_PROJECT_VERSION: "230"
                   GENERATE_INFOPLIST_FILE: YES
                   INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
                   INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -61,7 +61,7 @@ jobs:
 
       - name: Upload IPA to Release
         run: |
-          APP_VER="2.2.0"
+          APP_VER="2.3.0"
           gh release view "cloud-builder-app" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "cloud-builder-app" --repo "$TARGET_REPO" --title "NX2CloudBuilder v${APP_VER}" --notes "v${APP_VER}"
           gh release edit "cloud-builder-app" --repo "$TARGET_REPO" --title "NX2CloudBuilder v${APP_VER}" --notes "v${APP_VER}"
           gh release upload "cloud-builder-app" ios_builder_app/NX2CloudBuilder.ipa --repo "$TARGET_REPO" --clobber
