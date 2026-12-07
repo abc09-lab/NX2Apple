@@ -63,21 +63,6 @@ enum BuildMode: String, CaseIterable, Identifiable {
             return l.t("僅編譯最新乾淨共享殼底座，不需填入任何遊戲連結", "仅编译最新干净共享壳底座，不需填入任何游戏链接", "Builds clean shell base IPA without any game files")
         }
     }
-}
-
-    func subtitle(_ l: L10n) -> String {
-        switch self {
-        case .hotload:
-            return l.t("適合多遊戲統一管理，自動合併 DMMSLTR1 著色器", "适合多游戏统一管理，自动合并 DMMSLTR1 着色器", "Best for multi-game shell, auto-merges DMMSLTR1 shaders")
-        case .standalone:
-            return l.t("適合 15GB+ 超大型遊戲，直接匯入 LiveContainer", "适合 15GB+ 超大型游戏，直接导入 LiveContainer", "Best for 15GB+ games, import directly into LiveContainer")
-        case .shellOnly:
-            return l.t("僅編譯最新乾淨共享殼底座，不需填入任何遊戲連結", "仅编译最新干净共享壳底座，不需填入任何游戏链接", "Builds clean shell base IPA without any game files")
-        case .builderApp:
-            return l.t("在雲端重新編譯本 iOS 控制端 App 並上傳至成品倉庫", "在云端重新编译本 iOS 控制端 App 并上传至成品仓库", "Rebuilds this iOS controller IPA on cloud Mac")
-        }
-    }
-}
 
 struct WorkflowRun: Codable, Identifiable {
     let id: Int
