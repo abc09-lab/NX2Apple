@@ -730,63 +730,75 @@ struct ContentView: View {
                     Text(vm.l.t("可下載成品分卷：", "可下载成品分卷：", "Ready Release Assets:"))
                         .font(.caption).bold().foregroundStyle(.green)
                     ForEach(vm.latestAssets) { asset in
-                        Link(destination: URL(string: asset.browser_download_url)!) {
-                            HStack {
-                                Image(systemName: "arrow.down.circle.fill").foregroundStyle(.green)
-                                Text(asset.name).font(.footnote).lineLimit(1)
-                                Spacer()
-                                Text(ByteCountFormatter.string(fromByteCount: Int64(asset.size), countStyle: .file))
-                                    .font(.caption2).foregroundStyle(.secondary)
+                        if let url = URL(string: asset.browser_download_url) {
+                            Link(destination: url) {
+                                HStack {
+                                    Image(systemName: "arrow.down.circle.fill").foregroundStyle(.green)
+                                    Text(asset.name).font(.footnote).lineLimit(1)
+                                    Spacer()
+                                    Text(ByteCountFormatter.string(fromByteCount: Int64(asset.size), countStyle: .file))
+                                        .font(.caption2).foregroundStyle(.secondary)
+                                }
+                                .padding(10)
+                                .background(Color.green.opacity(0.12))
+                                .cornerRadius(10)
                             }
-                            .padding(10)
-                            .background(Color.green.opacity(0.12))
-                            .cornerRadius(10)
                         }
                     }
                 }
             }
 
-            ForEach(vm.recentRuns, id: \.id) { run in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(run.name ?? "Workflow").font(.footnote).bold().foregroundStyle(.white)
-                            Text(run.created_at.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: ""))
-                                .font(.caption2).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        StatusBadge(status: run.status, conclusion: run.conclusion)
-                    }
-                    if run.conclusion == "failure" {
-                        HStack(spacing: 8) {
-                            Button {
-                                Task { await vm.inspectRunFailure(run) }
-                            } label: {
-                                Label(vm.l.t("一鍵診斷失敗原因", "一键诊断失败原因", "Diagnose Failure"), systemImage: "stethoscope")
-                                    .font(.caption2).bold()
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.red.opacity(0.35))
-
-                            if let webUrl = URL(string: run.html_url) {
-                                Link(destination: webUrl) {
-                                    Label(vm.l.t("網頁日誌", "网页日志", "Web Log"), systemImage: "safari")
-                                        .font(.caption2)
-                                }
-                                .buttonStyle(.bordered)
-                                .tint(.gray)
-                            }
-                        }
-                    }
+            VStack(spacing: 8) {
+                ForEach(vm.recentRuns) { run in
+                    RunRowView(run: run, vm: vm)
                 }
-                .padding(10)
-                .background(Color.white.opacity(0.05))
-                .cornerRadius(10)
             }
         }
     }
 }
 
+struct RunRowView: View {
+    let run: WorkflowRun
+    @ObservedObject var vm: BuilderViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(run.name ?? "Workflow").font(.footnote).bold().foregroundStyle(.white)
+                    Text(run.created_at.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: ""))
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer()
+                StatusBadge(status: run.status, conclusion: run.conclusion)
+            }
+            if run.conclusion == "failure" {
+                HStack(spacing: 8) {
+                    Button {
+                        Task { await vm.inspectRunFailure(run) }
+                    } label: {
+                        Label(vm.l.t("一鍵診斷失敗原因", "一键诊断失败原因", "Diagnose Failure"), systemImage: "stethoscope")
+                            .font(.caption2).bold()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red.opacity(0.35))
+
+                    if let webUrl = URL(string: run.html_url) {
+                        Link(destination: webUrl) {
+                            Label(vm.l.t("網頁日誌", "网页日志", "Web Log"), systemImage: "safari")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.gray)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.05))
+        .cornerRadius(10)
+    }
+}
 struct TechCard<Content: View>: View {
     let title: String
     let icon: String
