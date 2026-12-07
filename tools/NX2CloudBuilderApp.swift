@@ -299,7 +299,34 @@ class BuilderViewModel: ObservableObject {
             diagnosticMessage = diagnoseError(text: msg)
         }
     }
+    func inspectRunFailure(_ run: WorkflowRun) async {
+        diagnosticMessage = l.t("正在拉取失敗任務日誌分析原因...", "正在拉取失败任务日志分析原因...", "Analyzing failed workflow logs...")
+        do {
+            let jobsUrl = URL(string: "\(apiRoot)/\(builderRepo)/actions/runs/\(run.id)/jobs")!
+            let (data, _) = try await authorizedRequest(url: jobsUrl)
+            struct StepInfo: Codable { let name: String; let conclusion: String? }
+            struct JobInfo: Codable { let id: Int; let name: String; let conclusion: String?; let steps: [StepInfo]? }
+            struct JobsResp: Codable { let jobs: [JobInfo] }
+            let decoded = try JSONDecoder().decode(JobsResp.self, from: data)
 
+            guard let failedJob = decoded.jobs.first(where: { $0.conclusion == "failure" }) ?? decoded.jobs.first else {
+                diagnosticMessage = l.t("找不到失敗工作細節，請點擊「網頁日誌」檢查。", "找不到失败工作细节，请点击“网页日志”检查。", "No job details found. Open web log to inspect.")
+                return
+            }
+            let failedStepName = failedJob.steps?.first(where: { $0.conclusion == "failure" })?.name ?? "Unknown Step"
+
+            let logUrl = URL(string: "\(apiRoot)/\(builderRepo)/actions/jobs/\(failedJob.id)/logs")!
+            var logSample = ""
+            if let (logData, _) = try? await authorizedRequest(url: logUrl),
+               let fullLog = String(data: logData, encoding: .utf8) {
+                logSample = String(fullLog.suffix(6000))
+            }
+            let advice = diagnoseError(text: failedStepName + "\n" + logSample)
+            diagnosticMessage = l.t("失敗步驟：[" + failedStepName + "]\n", "失败步骤：[" + failedStepName + "]\n", "Failed Step: [" + failedStepName + "]\n") + advice
+        } catch {
+            diagnosticMessage = diagnoseError(text: error.localizedDescription)
+        }
+    }
     func diagnoseError(text: String) -> String {
         let low = text.lowercased()
         if low.contains("403") || low.contains("resource not accessible") {
