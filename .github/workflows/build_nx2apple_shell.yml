@@ -70,7 +70,15 @@ jobs:
           mkdir -p build_shell/Payload
           export PATH="$RUNNER_TEMP/venv/bin:$PATH"
           "$RUNNER_TEMP/venv/bin/python" tools/build_shell_template.py --engine engine --out build_shell/Payload/DmShell.app
-          codesign --force --deep --sign - build_shell/Payload/DmShell.app
+          rm -rf build_shell/Payload/DmShell.app/_CodeSignature
+          ENT_FILE=$(find frontend-ios -name "*.entitlements" 2>/dev/null | head -n 1 || true)
+          if [ -n "${ENT_FILE:-}" ]; then
+            echo "Injecting official entitlements from $ENT_FILE"
+            codesign --force --deep --sign - --entitlements "$ENT_FILE" build_shell/Payload/DmShell.app
+          else
+            echo "No .entitlements found, signing without extra entitlements"
+            codesign --force --deep --sign - build_shell/Payload/DmShell.app
+          fi
           (cd build_shell && 7z a -tzip -mx=5 NX2Apple_Shell.ipa Payload)
           ls -lh build_shell/NX2Apple_Shell.ipa
 

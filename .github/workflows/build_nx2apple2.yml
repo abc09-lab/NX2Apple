@@ -264,7 +264,10 @@ jobs:
               fout.write(footer)
 
           (game_out_dir / ".titleid").write_text(f"{tid}\n", encoding="utf-8")
+          # 防止最新 GPU 閃退：預設關閉 MTL4 與 PSO warm
+          (game_out_dir / "env.txt").write_text("DM_PSO_MTL4=0\nDM_PSO_WARM_MAX=0\n", encoding="utf-8")
           print(f"合併完成！最終檔案大小: {out_img.stat().st_size} bytes")
+          print("已寫入 env.txt (DM_PSO_MTL4=0, DM_PSO_WARM_MAX=0)")
           EOF
 
           ls -lhR dist_pkg
