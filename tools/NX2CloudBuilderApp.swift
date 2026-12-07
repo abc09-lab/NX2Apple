@@ -379,6 +379,225 @@ struct ContentView: View {
         }
         .pickerStyle(.segmented)
     }
+    private var githubCard: some View {
+        TechCard(title: vm.l.t("01 · GitHub 雲端憑證（自動加密保存）", "01 · GitHub 云端凭证（自动加密保存）", "01 · GitHub Cloud Credentials"), icon: "key.shield.fill") {
+            LabeledField(label: vm.l.t("構建倉庫 (Builder Repo)", "构建仓库 (Builder Repo)", "Builder Repository"),
+                         placeholder: "abc09-lab/NX2Apple", text: $vm.builderRepo)
+            LabeledField(label: vm.l.t("私人成品倉庫 (Target Private Repo)", "私人成品仓库 (Target Private Repo)", "Target Private Repository"),
+                         placeholder: "abc09-lab/your-private-repo", text: $vm.targetRepo)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("GitHub PAT Token (repo + workflow)").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    SecureField("ghp_xxxxxxxxxxxxxxxxxxxx", text: $vm.githubToken)
+                        .textFieldStyle(.plain)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button {
+                        if let clip = UIPasteboard.general.string { vm.githubToken = clip }
+                    } label: {
+                        Image(systemName: "doc.on.clipboard").foregroundStyle(.cyan)
+                    }
+                }
+                .padding(10)
+                .background(Color.white.opacity(0.06))
+                .cornerRadius(10)
+            }
+            Button {
+                vm.saveToken()
+                Task { await vm.refreshStatus() }
+            } label: {
+                Label(vm.l.t("儲存並測試連線", "保存并测试连接", "Save & Verify"), systemImage: "checkmark.seal.fill")
+                    .font(.subheadline).bold()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.cyan.opacity(0.25))
+        }
+    }
+
+    private var buildConfigCard: some View {
+        TechCard(title: vm.l.t("02 · 構建模式與資源配置", "02 · 构建模式与资源配置", "02 · Build Mode & Game Assets"), icon: "slider.horizontal.3") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(vm.l.t("選擇輸出模式", "选择输出模式", "Output Target Mode")).font(.caption).foregroundStyle(.secondary)
+                Picker("Mode", selection: $vm.selectedMode) {
+                    ForEach(BuildMode.allCases) { mode in
+                        Text(mode.title(vm.l)).tag(mode)
+                    }
+                }
+                .pickerStyle(.menu)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(Color.white.opacity(0.06))
+                .cornerRadius(10)
+
+                Text(vm.selectedMode.subtitle(vm.l))
+                    .font(.caption2)
+                    .foregroundStyle(.cyan.opacity(0.9))
+            }
+
+            if vm.selectedMode != .shellOnly {
+                LabeledField(label: vm.l.t("版本標籤 · RELEASE_TAG（每隻遊戲用不同代號）", "版本标签 · RELEASE_TAG（每款游戏用不同代号）", "Release Tag · RELEASE_TAG (Unique per game)"),
+                             placeholder: "mario-v1", text: $vm.releaseTag)
+                LabeledField(label: vm.l.t("遊戲主連結 · GAME_URL_1（必填直鏈）", "游戏主链接 · GAME_URL_1（必填直链）", "Main Game URL · GAME_URL_1 (Required)"),
+                             placeholder: "https://...", text: $vm.gameUrl1, allowPaste: true)
+                LabeledField(label: vm.l.t("分卷第2檔 · GAME_URL_2（無則保持 none）", "分卷第2档 · GAME_URL_2（无则保持 none）", "Split Part 2 · GAME_URL_2 (Optional)"),
+                             placeholder: "none", text: $vm.gameUrl2, allowPaste: true)
+                LabeledField(label: vm.l.t("遊戲更新檔 · UPDATE_URL（無則保持 none）", "游戏更新档 · UPDATE_URL（无则保持 none）", "Game Update · UPDATE_URL (Optional)"),
+                             placeholder: "none", text: $vm.updateUrl, allowPaste: true)
+                LabeledField(label: vm.l.t("DLC 擴充包 · DLC_URL（無則保持 none）", "DLC 扩展包 · DLC_URL（无则保持 none）", "DLC Package · DLC_URL (Optional)"),
+                             placeholder: "none", text: $vm.dlcUrl, allowPaste: true)
+                LabeledField(label: vm.l.t("金鑰檔案 · PROD_KEYS_URL（無則保持 none）", "密钥文件 · PROD_KEYS_URL（无则保持 none）", "Prod Keys URL · PROD_KEYS_URL (Optional)"),
+                             placeholder: "none", text: $vm.keysUrl, allowPaste: true)
+                LabeledField(label: vm.l.t("壓縮包密碼 · GAME_ZIP_PASS（無則保持 none）", "压缩包密码 · GAME_ZIP_PASS（无则保持 none）", "Archive Password · GAME_ZIP_PASS (Optional)"),
+                             placeholder: "none", text: $vm.zipPass, allowPaste: true)
+            }
+        }
+    }
+    private var launchButtonCard: some View {
+        VStack(spacing: 10) {
+            Button {
+                Task { await vm.startCloudBuild() }
+            } label: {
+                HStack(spacing: 10) {
+                    if vm.isWorking {
+                        ProgressView().tint(.black)
+                    } else {
+                        Image(systemName: "bolt.fill")
+                    }
+                    Text(vm.isWorking
+                         ? vm.l.t("正在加密參數並點火...", "正在加密参数并点火...", "Encrypting & Dispatching...")
+                         : vm.l.t("一鍵加密並啟動雲端構建", "一键加密并启动云端构建", "Encrypt & Start Cloud Build"))
+                        .bold()
+                }
+                .foregroundStyle(.black)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(
+                    LinearGradient(colors: [.cyan, Color(red: 0.2, green: 0.85, blue: 0.75)], startPoint: .leading, endPoint: .trailing)
+                )
+                .cornerRadius(14)
+                .shadow(color: .cyan.opacity(0.4), radius: 10, y: 4)
+            }
+            .disabled(vm.isWorking)
+
+            if !vm.statusLog.isEmpty {
+                Text(vm.statusLog)
+                    .font(.caption)
+                    .foregroundStyle(.cyan)
+                    .multilineTextAlignment(.center)
+            }
+        }
+    }
+
+    private var statusAndAssetsCard: some View {
+        TechCard(title: vm.l.t("03 · 雲端構建任務與成品下載", "03 · 云端构建任务与成品下载", "03 · Cloud Tasks & Downloads"), icon: "arrow.down.doc.fill") {
+            Button {
+                Task { await vm.refreshStatus() }
+            } label: {
+                Label(vm.l.t("刷新最新任務進度與下載清單", "刷新最新任务进度与下载清单", "Refresh Status & Download Links"), systemImage: "arrow.clockwise")
+                    .font(.subheadline).bold()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.bordered)
+            .tint(.cyan)
+
+            if !vm.latestAssets.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(vm.l.t("可下載成品分卷：", "可下载成品分卷：", "Ready Release Assets:"))
+                        .font(.caption).bold().foregroundStyle(.green)
+                    ForEach(vm.latestAssets) { asset in
+                        Link(destination: URL(string: asset.browser_download_url)!) {
+                            HStack {
+                                Image(systemName: "arrow.down.circle.fill").foregroundStyle(.green)
+                                Text(asset.name).font(.footnote).lineLimit(1)
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(asset.size), countStyle: .file))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                            .padding(10)
+                            .background(Color.green.opacity(0.12))
+                            .cornerRadius(10)
+                        }
+                    }
+                }
+            }
+
+            ForEach(vm.recentRuns) { run in
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(run.name ?? "Workflow").font(.footnote).bold().foregroundStyle(.white)
+                        Text(run.created_at.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: ""))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    StatusBadge(status: run.status, conclusion: run.conclusion)
+                }
+                .padding(10)
+                .background(Color.white.opacity(0.05))
+                .cornerRadius(10)
+            }
+        }
+    }
+}
+
+struct TechCard<Content: View>: View {
+    let title: String
+    let icon: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).foregroundStyle(.cyan)
+                Text(title).font(.subheadline).bold().foregroundStyle(.white)
+            }
+            content
+        }
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(red: 0.09, green: 0.11, blue: 0.16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        )
+    }
+}
+
+struct LabeledField: View {
+    let label: String
+    let placeholder: String
+    @Binding var text: String
+    var allowPaste: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                TextField(placeholder, text: $text)
+                    .textFieldStyle(.plain)
+                    .font(.subheadline)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if allowPaste {
+                    Button {
+                        if let clip = UIPasteboard.general.string { text = clip }
+                    } label: {
+                        Image(systemName: "doc.on.clipboard").font(.caption).foregroundStyle(.cyan)
+                    }
+                    if !text.isEmpty && text != "none" {
+                        Button { text = "none" } label: {
+                            Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(.gray)
+                        }
+                    }
+                }
+            }
+            .padding(10)
+            .background(Color.white.opacity(0.06))
+            .cornerRadius(10)
+        }
+    }
+}
 struct StatusBadge: View {
     let status: String
     let conclusion: String?
