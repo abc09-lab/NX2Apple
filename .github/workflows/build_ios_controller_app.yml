@@ -109,15 +109,15 @@ jobs:
           git clone "https://x-access-token:${GH_TOKEN}@${GH_HOST}/${TARGET_REPO}.git" public_repo
           cd public_repo
           if grep -q "<!-- CHANGELOG_START -->" README.md; then
-            python3 -c '
-          import os
-          ver, today, notes = os.environ["NEXT_VER"], os.environ["TODAY"], os.environ["NOTES"]
-          with open("README.md", "r", encoding="utf-8") as f: txt = f.read()
-          txt = txt.replace("<!-- CHANGELOG_START -->", f"<!-- CHANGELOG_START -->\n- **v{ver}** ({today}): {notes}", 1)
-          with open("README.md", "w", encoding="utf-8") as f: f.write(txt)
-          ' TODAY="$TODAY"
+            TODAY="$TODAY" python3 -c '
+import os
+ver, today, notes = os.environ["NEXT_VER"], os.environ["TODAY"], os.environ["NOTES"]
+with open("README.md", "r", encoding="utf-8") as f: txt = f.read()
+txt = txt.replace("<!-- CHANGELOG_START -->", f"<!-- CHANGELOG_START -->\n- **v{ver}** ({today}): {notes}", 1)
+with open("README.md", "w", encoding="utf-8") as f: f.write(txt)
+'
             git config user.name "NX2CloudBuilder Bot"
-            git config user.email "bot@https://github.com"
+            git config user.email "bot@noreply.local"
             git add README.md
             git commit -m "docs: update changelog v${NEXT_VER}" || true
             git push
