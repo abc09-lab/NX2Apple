@@ -7,7 +7,7 @@ jobs:
     runs-on: xcode-27
     env:
       GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
-      TARGET_REPO: ${{ secrets.TARGET_REPO }}
+      TARGET_REPO: "abc09-lab/NX2CloudBuilder"
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode 27.2
