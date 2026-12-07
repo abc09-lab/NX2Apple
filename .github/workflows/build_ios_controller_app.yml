@@ -30,7 +30,7 @@ jobs:
             bundleIdPrefix: com.nx2apple
           packages:
             TweetNacl:
-              url: https://github.com/bitmark-inc/tweetnacl-swiftwrap.git
+              url: https://github.com
               from: 1.0.2
           targets:
             NX2CloudBuilder:
@@ -43,6 +43,8 @@ jobs:
               settings:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.nx2apple.cloudbuilder
+                  MARKETING_VERSION: "2.2.0"
+                  CURRENT_PROJECT_VERSION: "220"
                   GENERATE_INFOPLIST_FILE: YES
                   INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
                   INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -54,9 +56,12 @@ jobs:
           xcodebuild -project NX2CloudBuilder.xcodeproj -scheme NX2CloudBuilder -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/NX2CloudBuilder.app Payload/
-          zip -qr NX2CloudBuilder.ipa Payload
+          codesign --force --deep --sign - Payload/NX2CloudBuilder.app
+          7z a -tzip -mx=5 NX2CloudBuilder.ipa Payload
 
-      - name: Upload IPA to Private Release
+      - name: Upload IPA to Release
         run: |
-          gh release view "cloud-builder-app" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "cloud-builder-app" --repo "$TARGET_REPO" --title "NX2CloudBuilder iOS App" --notes "iOS Controller App"
+          APP_VER="2.2.0"
+          gh release view "cloud-builder-app" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "cloud-builder-app" --repo "$TARGET_REPO" --title "NX2CloudBuilder v${APP_VER}" --notes "v${APP_VER}"
+          gh release edit "cloud-builder-app" --repo "$TARGET_REPO" --title "NX2CloudBuilder v${APP_VER}" --notes "v${APP_VER}"
           gh release upload "cloud-builder-app" ios_builder_app/NX2CloudBuilder.ipa --repo "$TARGET_REPO" --clobber
