@@ -279,7 +279,7 @@ class BuilderViewModel: ObservableObject {
         if let ipa = rel.assets.first(where: { $0.name.hasSuffix(".ipa") }) {
             self.updateDownloadUrl = ipa.browser_download_url
         }
-        self.hasNewUpdate = (ver != kCurrentAppVersion && !ver.isEmpty)
+        self.hasNewUpdate = (!ver.isEmpty && ver.compare(kCurrentAppVersion, options: .numeric) == .orderedDescending)
     }
 
     func deployWorkflows() async {
