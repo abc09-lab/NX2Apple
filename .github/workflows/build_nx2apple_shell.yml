@@ -67,11 +67,13 @@ jobs:
       - name: Build Shared Shell IPA (No Game Bundled)
         run: |
           set -euo pipefail
-          mkdir -p build_shell
+          mkdir -p build_shell/Payload
           export PATH="$RUNNER_TEMP/venv/bin:$PATH"
-          # 使用官方正確參數 --out 構建純淨共享殼主程式
-          "$RUNNER_TEMP/venv/bin/python" tools/build_shell_template.py --engine engine --out build_shell/NX2Apple_Shell.ipa
-          ls -lh build_shell
+          # 1. 官方腳本編譯出純淨 DmShell.app
+          "$RUNNER_TEMP/venv/bin/python" tools/build_shell_template.py --engine engine --out build_shell/Payload/DmShell.app
+          # 2. 封裝為標準 iOS 安裝包 NX2Apple_Shell.ipa
+          (cd build_shell && zip -qry NX2Apple_Shell.ipa Payload)
+          ls -lh build_shell/NX2Apple_Shell.ipa
 
       - name: Upload Shell IPA to Private Release
         run: |
