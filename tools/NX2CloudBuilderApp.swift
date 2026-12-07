@@ -746,7 +746,7 @@ struct ContentView: View {
                 }
             }
 
-            ForEach(vm.recentRuns) { run in
+            ForEach(vm.recentRuns, id: \.id) { run in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
