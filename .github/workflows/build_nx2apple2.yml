@@ -168,9 +168,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: game_in/*_build/shader
-          key: nx2apple-hotload-ios-${{ env.RELEASE_TAG }}-${{ github.sha }}
+          key: nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-${{ github.sha }}
           restore-keys: |
-            nx2apple-hotload-ios-${{ env.RELEASE_TAG }}-
+            nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-
 
       - name: Build Game Framework and Shaders
         if: steps.check_done.outputs.done != 'true'
@@ -181,7 +181,7 @@ jobs:
           KEYS_ARG=""
           [ -s prod.keys ] && KEYS_ARG="--keys prod.keys"
           "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py game_in \
-            $KEYS_ARG --gpu "***" --shell-framework build_out/shell_fw -o build_out/Game_Framework.ipa
+            $KEYS_ARG --shell-framework build_out/shell_fw -o build_out/Game_Framework.ipa
 
       - name: Save game shader cache (Highest priority)
         if: always() && steps.check_done.outputs.done != 'true'
@@ -189,7 +189,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: game_in/*_build/shader
-          key: nx2apple-hotload-ios-${{ env.RELEASE_TAG }}-${{ github.sha }}
+          key: nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-${{ github.sha }}
 
       - name: Build Shared Shell Framework + DMMSLTR1 Merged IMG and Upload
         if: steps.check_done.outputs.done != 'true'
