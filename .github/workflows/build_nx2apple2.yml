@@ -167,7 +167,10 @@ jobs:
         if: steps.check_done.outputs.done != 'true'
         uses: actions/cache/restore@v4
         with:
-          path: game_in/*_build/shader
+          path: |
+            game_in/*_build/shader
+            build_out/shader
+            build_out/cache
           key: nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-${{ github.sha }}
           restore-keys: |
             nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-
@@ -176,8 +179,8 @@ jobs:
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
-          rm -rf build_out
-          mkdir -p build_out/shell_fw
+          rm -rf build_out/shell_fw
+          mkdir -p build_out/shell_fw build_out/shader build_out/cache
           KEYS_ARG=""
           [ -s prod.keys ] && KEYS_ARG="--keys prod.keys"
           "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py game_in \
@@ -188,7 +191,10 @@ jobs:
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
-          path: game_in/*_build/shader
+          path: |
+            game_in/*_build/shader
+            build_out/shader
+            build_out/cache
           key: nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-${{ github.sha }}
 
       - name: Build Shared Shell Framework + DMMSLTR1 Merged IMG and Upload
@@ -211,18 +217,27 @@ jobs:
           safe_name = re.sub(r"\s+", " ", re.sub(r'[\\/:*?"<>|]+', " ", raw_name)).strip()
 
           romfs_path = pathlib.Path(glob.glob("game_in/*_build/extract/*/RomFS.img")[0])
-          # 尋找編譯好的 iOS 著色器映像檔（排除 .key 檔，取實際二進制庫）
+          # 候選映像：game_in 與 build_out 兩個目錄下的 b-*.img，大於 2MB 先接納，按體積由大到小取
           shader_candidates = [
-              p for p in glob.glob("game_in/*_build/shader/ios/*")
-              if os.path.isfile(p) and not p.endswith(".key") and os.path.getsize(p) > 1024
+              p for root in ("game_in", "build_out")
+              for p in glob.glob(f"{root}/**/b-*.img", recursive=True)
+              if os.path.isfile(p) and not p.endswith(".key") and os.path.getsize(p) > 2 * 1024 * 1024
           ]
+          shader_candidates.sort(key=lambda x: os.path.getsize(x), reverse=True)
+
+          # 後備：上游只產生 b-* 目錄（逐檔 .metallib + .tsv）時，整個目錄複製進成品包，供手機端 route B 讀取
           if not shader_candidates:
-              shader_candidates = [
-                  p for p in glob.glob("game_in/*_build/**/*.img", recursive=True)
-                  if os.path.basename(p).startswith("b-") and os.path.getsize(p) > 1024
-              ]
-          if not shader_candidates:
-              raise RuntimeError("找不到 iOS 著色器庫檔案 (b-*)")
+              for root in ("game_in", "build_out"):
+                  for d in glob.glob(f"{root}/**/b-*", recursive=True):
+                      if os.path.isdir(d) and glob.glob(os.path.join(d, "**", "*.metallib"), recursive=True):
+                          chain_dir = os.path.basename(d.rstrip("/"))
+                          cache_dir = pathlib.Path("dist_pkg/metal_shader_cache") / chain_dir
+                          cache_dir.mkdir(parents=True, exist_ok=True)
+                          for f in glob.glob(os.path.join(d, "**", "*"), recursive=True):
+                              if os.path.isfile(f):
+                                  shutil.copy2(f, cache_dir / os.path.basename(f))
+                          print(f"後備：已複製著色器目錄 {d} -> {cache_dir}")
+              raise RuntimeError("找不到大於 2MB 的完整 b-*.img 映像；著色器目錄已複製到 metal_shader_cache，但需要上游打包映像才能寫入 DMMSLTR1 trailer")
           shader_path = pathlib.Path(shader_candidates[0])
           chain_name = shader_path.stem if shader_path.suffix else shader_path.name
           chain_bytes = chain_name.encode("utf-8")[:24]
