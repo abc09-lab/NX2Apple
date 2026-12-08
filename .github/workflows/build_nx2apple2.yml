@@ -1,14 +1,11 @@
 name: Build NX2Apple Hotload (Official ARM64)
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 concurrency:
   group: nx2apple-hotload-build
   cancel-in-progress: false
-
 jobs:
   build:
     runs-on: xcode-27
@@ -16,7 +13,6 @@ jobs:
     env:
       TARGET_REPO: ${{ secrets.TARGET_REPO }}
       RELEASE_TAG: ${{ secrets.RELEASE_TAG }}
-
     steps:
       - name: Check lock and disk
         id: check_done
@@ -24,17 +20,13 @@ jobs:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-
           test -n "${GH_TOKEN:-}"
           test -n "${TARGET_REPO:-}"
           test -n "${RELEASE_TAG:-}"
-
           CAN_PUSH=$(gh api "repos/$TARGET_REPO" --jq '.permissions.push' 2>/dev/null || echo "false")
           test "$CAN_PUSH" = "true"
-
           ASSETS=$(gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" --json assets --jq '.assets[].name' 2>/dev/null || true)
           BUILD_COMPLETE=$(gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" --json assets --jq '.assets[] | select(.name == "BUILD_COMPLETE.txt") | .url' 2>/dev/null || true)
-
           if printf '%s\n' "$ASSETS" | grep -Fxq "BUILD_COMPLETE.txt" && [ -n "$BUILD_COMPLETE" ]; then
             NOTES=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$BUILD_COMPLETE" 2>/dev/null || true)
             if printf '%s\n' "$NOTES" | grep -Fxq "COMMIT=$GITHUB_SHA"; then
@@ -45,14 +37,12 @@ jobs:
           else
             echo "done=false" >> "$GITHUB_OUTPUT"
           fi
-
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             IN_PROGRESS=$(gh run list --repo "${{ github.repository }}" --workflow build_nx2apple2.yml --status in_progress --json databaseId --jq 'length')
             if [ "$IN_PROGRESS" -gt 1 ]; then
               echo "done=true" >> "$GITHUB_OUTPUT"
             fi
           fi
-
       - name: Select Xcode 27.2
         if: steps.check_done.outputs.done != 'true'
         run: |
@@ -62,14 +52,12 @@ jobs:
           sudo xcode-select -s "$XCODE_DIR/Contents/Developer"
           xcodebuild -version | grep -q "Xcode 27.2"
           xcodebuild -downloadComponent MetalToolchain
-
       - name: Free disk space
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
           xcrun simctl delete all || true
           sudo rm -rf /Users/runner/hostedtoolcache/* /Users/runner/Library/Android/sdk || true
-
       - uses: actions/checkout@v4
         if: steps.check_done.outputs.done != 'true'
         with:
@@ -91,14 +79,12 @@ jobs:
           UPD_URL=$(printf '%s' "${UPD_URL:-none}" | tr -d '[:space:]')
           KEYS_URL=$(printf '%s' "${KEYS_URL:-none}" | tr -d '[:space:]')
           ZIP_PASS=$(printf '%s' "${ZIP_PASS:-none}" | tr -d '\r\n')
-
           [ "$URL_1" = "none" ] || [ "$URL_1" = "NONE" ] && { echo "Dry run mode: skipping download"; exit 0; }
           { [ "$URL_2" = "none" ] || [ "$URL_2" = "NONE" ]; } && URL_2=""
           { [ "$DLC_URL" = "none" ] || [ "$DLC_URL" = "NONE" ]; } && DLC_URL=""
           { [ "$UPD_URL" = "none" ] || [ "$UPD_URL" = "NONE" ]; } && UPD_URL=""
           { [ "$KEYS_URL" = "none" ] || [ "$KEYS_URL" = "NONE" ]; } && KEYS_URL=""
           { [ "$ZIP_PASS" = "none" ] || [ "$ZIP_PASS" = "NONE" ]; } && ZIP_PASS=""
-
           mkdir -p game_in
           if [ -n "$URL_2" ]; then
             curl -fL --retry 5 --retry-all-errors "$URL_1" -o base.z01
@@ -106,11 +92,9 @@ jobs:
           else
             curl -fL --retry 5 --retry-all-errors "$URL_1" -o base.pkg
           fi
-
           [ -n "$DLC_URL" ] && curl -fL --retry 5 --retry-all-errors "$DLC_URL" -o dlc.pkg
           [ -n "$UPD_URL" ] && curl -fL --retry 5 --retry-all-errors "$UPD_URL" -o upd.pkg
           [ -n "$KEYS_URL" ] && curl -fL --retry 5 --retry-all-errors "$KEYS_URL" -o prod.keys
-
           if [ -f base.zip ]; then
             7z x base.zip ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y
           elif [ -f base.pkg ]; then
@@ -127,7 +111,6 @@ jobs:
           [ -f upd.pkg ] && { 7z x upd.pkg ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y >/dev/null 2>&1 || mv upd.pkg game_in/upd.nsp; }
           rm -f base.z01 base.zip base.pkg dlc.pkg upd.pkg
           ls -lh game_in
-
       - name: Restore shared build tools and official ARM64 app cache
         id: tools_cache
         if: steps.check_done.outputs.done != 'true'
@@ -144,7 +127,6 @@ jobs:
             ${{ runner.temp }}/venv
             ${{ runner.temp }}/nx2apple_arm64
           key: nx2apple-shared-arm64-v2-${{ runner.arch }}
-
       - name: Sync NX2Apple engine and fetch official ARM64 package
         if: steps.check_done.outputs.done != 'true'
         env:
@@ -162,53 +144,51 @@ jobs:
             brew link --overwrite cmake ninja p7zip xcodegen zstd glslang coreutils 2>/dev/null || true
           fi
           "$RUNNER_TEMP/venv/bin/python" tools/engine.py sync
-
       - name: Restore game shader cache
         if: steps.check_done.outputs.done != 'true'
         uses: actions/cache/restore@v4
         with:
-          path: |
-            game_in/*_build/shader
-            build_out/shader
-            build_out/cache
+          path: game_in/*_build/shader
           key: nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-${{ github.sha }}
           restore-keys: |
             nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-
-
       - name: Build Game Framework and Shaders
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
-          rm -rf build_out/shell_fw
-          mkdir -p build_out/shell_fw build_out/shader build_out/cache
+          rm -rf build_out
+          mkdir -p build_out/shell_fw
           KEYS_ARG=""
           [ -s prod.keys ] && KEYS_ARG="--keys prod.keys"
           "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py game_in \
             $KEYS_ARG --shell-framework build_out/shell_fw -o build_out/Game_Framework.ipa
-
       - name: Save game shader cache (Highest priority)
         if: always() && steps.check_done.outputs.done != 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
-          path: |
-            game_in/*_build/shader
-            build_out/shader
-            build_out/cache
+          path: game_in/*_build/shader
           key: nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-${{ github.sha }}
 
-      - name: Build Shared Shell Framework + DMMSLTR1 Merged IMG and Upload
+      - name: Build Shared Shell Framework + Hotload Package and Upload
         if: steps.check_done.outputs.done != 'true'
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-          mkdir -p dist_pkg/Frameworks dist_pkg/games
+          mkdir -p dist_pkg/Frameworks dist_pkg/games dist_pkg/dm-work/build/cache/metal_shader_cache
           cp -R build_out/shell_fw/DmGame*.framework dist_pkg/Frameworks/
           rm -rf dist_pkg/Frameworks/DmGame*.framework/_CodeSignature dist_pkg/Frameworks/DmGame*.framework/Headers dist_pkg/Frameworks/DmGame*.framework/Modules dist_pkg/Frameworks/DmGame*.framework/*.tbd
 
+          for sdir in game_in/*_build/shader/ios/b-* build_out/shader/ios/b-*; do
+            if [ -d "$sdir" ]; then
+              cp -R "$sdir" dist_pkg/dm-work/build/cache/metal_shader_cache/
+              echo "Copied shader cache dir: $sdir"
+            fi
+          done
+
           "$RUNNER_TEMP/venv/bin/python" - << 'EOF'
-          import os, re, json, glob, struct, shutil, pathlib
+          import re, json, glob, shutil, pathlib
 
           fw_path = pathlib.Path(glob.glob("dist_pkg/Frameworks/DmGame*.framework")[0])
           manifest = json.loads((fw_path / "game.manifest.json").read_text(encoding="utf-8"))
@@ -217,73 +197,14 @@ jobs:
           safe_name = re.sub(r"\s+", " ", re.sub(r'[\\/:*?"<>|]+', " ", raw_name)).strip()
 
           romfs_path = pathlib.Path(glob.glob("game_in/*_build/extract/*/RomFS.img")[0])
-          # 候選映像：game_in 與 build_out 兩個目錄下的 b-*.img，大於 2MB 先接納，按體積由大到小取
-          shader_candidates = [
-              p for root in ("game_in", "build_out")
-              for p in glob.glob(f"{root}/**/b-*.img", recursive=True)
-              if os.path.isfile(p) and not p.endswith(".key") and os.path.getsize(p) > 2 * 1024 * 1024
-          ]
-          shader_candidates.sort(key=lambda x: os.path.getsize(x), reverse=True)
-
-          # 後備：上游只產生 b-* 目錄（逐檔 .metallib + .tsv）時，整個目錄複製進成品包，供手機端 route B 讀取
-          if not shader_candidates:
-              for root in ("game_in", "build_out"):
-                  for d in glob.glob(f"{root}/**/b-*", recursive=True):
-                      if os.path.isdir(d) and glob.glob(os.path.join(d, "**", "*.metallib"), recursive=True):
-                          chain_dir = os.path.basename(d.rstrip("/"))
-                          cache_dir = pathlib.Path("dist_pkg/metal_shader_cache") / chain_dir
-                          cache_dir.mkdir(parents=True, exist_ok=True)
-                          for f in glob.glob(os.path.join(d, "**", "*"), recursive=True):
-                              if os.path.isfile(f):
-                                  shutil.copy2(f, cache_dir / os.path.basename(f))
-                          print(f"後備：已複製著色器目錄 {d} -> {cache_dir}")
-              raise RuntimeError("找不到大於 2MB 的完整 b-*.img 映像；著色器目錄已複製到 metal_shader_cache，但需要上游打包映像才能寫入 DMMSLTR1 trailer")
-          shader_path = pathlib.Path(shader_candidates[0])
-          chain_name = shader_path.stem if shader_path.suffix else shader_path.name
-          chain_bytes = chain_name.encode("utf-8")[:24]
-
           game_out_dir = pathlib.Path("dist_pkg/games") / safe_name
           game_out_dir.mkdir(parents=True, exist_ok=True)
           out_img = game_out_dir / f"{safe_name}.img"
 
-          print(f"正在生成共享殼合併映像: {out_img}")
-          print(f"基底 RomFS: {romfs_path} ({romfs_path.stat().st_size} bytes)")
-          print(f"著色器庫: {shader_path} ({shader_path.stat().st_size} bytes), chain={chain_name}")
-
-          # 1. 複製原始 RomFS.img
           shutil.copy2(romfs_path, out_img)
-          base_end = out_img.stat().st_size
-          msl_offset = (base_end + 16_383) & ~16_383
-          msl_size = shader_path.stat().st_size
-
-          # 2. 按照 NXCore/RomfsTrailerPipelineTests.swift 官方規格追加 16KB 對齊 + 著色器 + 8B 對齊 + 64B DMMSLTR1 Footer
-          with open(out_img, "r+b") as fout, open(shader_path, "rb") as fsh:
-              fout.seek(base_end)
-              if msl_offset > base_end:
-                  fout.write(b"\x00" * (msl_offset - base_end))
-              shutil.copyfileobj(fsh, fout, length=8 * 1024 * 1024)
-              raw_end = fout.tell()
-              aligned_footer = (raw_end + 7) & ~7
-              if aligned_footer > raw_end:
-                  fout.write(b"\x00" * (aligned_footer - raw_end))
-
-              footer = bytearray(64)
-              footer[0:8] = b"DMMSLTR1"
-              struct.pack_into("<I", footer, 8, 1)           # version = 1
-              footer[12] = 1                                  # gfxAPI = 1 (Metal)
-              footer[13] = 0                                  # flags = 0
-              struct.pack_into("<H", footer, 14, len(chain_bytes))
-              struct.pack_into("<Q", footer, 16, base_end)
-              struct.pack_into("<Q", footer, 24, msl_offset)
-              struct.pack_into("<Q", footer, 32, msl_size)
-              footer[40:40 + len(chain_bytes)] = chain_bytes
-              fout.write(footer)
-
           (game_out_dir / ".titleid").write_text(f"{tid}\n", encoding="utf-8")
-          # 防止最新 GPU 閃退：預設關閉 MTL4 與 PSO warm
-          (game_out_dir / "env.txt").write_text("DM_PSO_MTL4=0\nDM_PSO_WARM_MAX=0\n", encoding="utf-8")
-          print(f"合併完成！最終檔案大小: {out_img.stat().st_size} bytes")
-          print("已寫入 env.txt (DM_PSO_MTL4=0, DM_PSO_WARM_MAX=0)")
+          (game_out_dir / "env.txt").write_text("DM_PSO_MTL4=0\nDM_PSO_WARM_MAX=0\nDM_NVN_MSL_TRAILER_FALLBACK=1\n", encoding="utf-8")
+          print(f"Prepared clean Hotload IMG: {out_img} ({out_img.stat().st_size} bytes)")
           EOF
 
           ls -lhR dist_pkg
@@ -292,6 +213,6 @@ jobs:
           shasum -a 256 "${PARTS[@]}" > dist_pkg/SHA256SUMS.txt
           printf 'TAG=%s\nCOMMIT=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist_pkg/BUILD_COMPLETE.txt
 
-          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Shared Shell Framework + DMMSLTR1 Merged IMG"
+          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Shared Shell Framework + Hotload IMG + Metal Shader Cache"
           gh release upload "$RELEASE_TAG" "${PARTS[@]}" dist_pkg/SHA256SUMS.txt --repo "$TARGET_REPO" --clobber
           gh release upload "$RELEASE_TAG" dist_pkg/BUILD_COMPLETE.txt --repo "$TARGET_REPO" --clobber
