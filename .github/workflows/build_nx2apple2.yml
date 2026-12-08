@@ -181,7 +181,7 @@ jobs:
           KEYS_ARG=""
           [ -s prod.keys ] && KEYS_ARG="--keys prod.keys"
           "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py game_in \
-            $KEYS_ARG --gpu ios --shell-framework build_out/shell_fw -o build_out/Game_Framework.ipa
+            $KEYS_ARG --gpu "***" --shell-framework build_out/shell_fw -o build_out/Game_Framework.ipa
 
       - name: Save game shader cache (Highest priority)
         if: always() && steps.check_done.outputs.done != 'true'
