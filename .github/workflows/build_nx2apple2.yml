@@ -134,7 +134,7 @@ jobs:
             ${{ runner.temp }}/nx2apple_arm64
           key: nx2apple-shared-arm64-v2-${{ runner.arch }}
       - name: Sync NX2Apple engine
-        if: steps.check_done.outputs.done != 'true'
+        if: steps.check_done.outputs.done != 'true' && steps.fetch_game.outputs.build_skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
         run: |
@@ -152,8 +152,6 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" tools/engine.py sync
           echo "==== build_ipa_from_nsp.py help output ===="
           "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py --help || true
-          echo "==== Search DMMSLTR1 & trailer nvn ===="
-          grep -rnE "DMMSLTR1|trailer nvn" engine/ frontend-qt/ tools/ patches/ 2>/dev/null || true
       - name: Restore game shader cache
         if: steps.check_done.outputs.done != 'true' && steps.fetch_game.outputs.build_skip != 'true'
         uses: actions/cache/restore@v4
@@ -199,9 +197,10 @@ jobs:
           [ -z "$FW_SRC" ] && { echo "ERROR: no DmGame*.framework found"; exit 1; }
           echo "Using framework: $FW_SRC"
           cp -R "$FW_SRC" hotload_out/
-          # 只刪除打包殘留雜檔，完全不碰Mach‑O簽名
+          # 只刪除打包殘留雜檔，完全不碰Mach‑O簽名，不改game.manifest.json
           rm -rf hotload_out/DmGame*.framework/{_CodeSignature,Headers,Modules}
           rm -f hotload_out/DmGame*.framework/*.tbd
+
           "$RUNNER_TEMP/venv/bin/python" - << 'EOF'
           import os, re, json, glob, shutil, pathlib
           fw_matches = glob.glob("hotload_out/DmGame*.framework")
@@ -213,7 +212,8 @@ jobs:
               or manifest.get("titleId")
               or re.sub(r"^DmGame([0-9A-Fa-f]{16})\.framework$", r"\1", fw_path.name)
           ).upper()
-          # 兼容大寫小寫RomFS.img，過濾hotload_out避免複製輸出副本
+          print(f"TID={tid}")
+          # 上游RomFS.img，排除hotload_out輸出目錄
           romfs_candidates = []
           for pat in ("**/RomFS.img", "**/romfs.img"):
               romfs_candidates.extend(glob.glob(pat, recursive=True))
@@ -225,17 +225,39 @@ jobs:
           if not romfs_list:
               raise SystemExit("No RomFS.img found")
           romfs_path = pathlib.Path(romfs_list[0])
-          print(f"Use upstream native romfs.img, size={romfs_path.stat().st_size} bytes")
+          print(f"Use upstream romfs.img, size={romfs_path.stat().st_size} bytes")
           game_dir = pathlib.Path("hotload_out/games") / tid
           game_dir.mkdir(parents=True, exist_ok=True)
           out_img = game_dir / "romfs.img"
           shutil.copy2(romfs_path, out_img)
+          # 尋找iOS shader b‑*目錄做MSL_SRC
+          msl_candidates = glob.glob("game_in/*_build/shader/ios/b‑*") + glob.glob("work_build/shader/ios/b‑*")
+          msl_src = pathlib.Path(msl_candidates[0]) if msl_candidates else None
+          if not msl_src or not msl_src.is_dir():
+              raise SystemExit("ERROR: Cannot find shader/ios/b‑* MSL source directory")
+          print(f"MSL_SRC={msl_src}")
+          # 匯出變數給shell呼叫官方cli
+          with open(os.environ['GITHUB_ENV'],"a",encoding="utf-8") as f:
+              f.write(f"TID={tid}\n")
+              f.write(f"OUT_IMG={out_img}\n")
+              f.write(f"MSL_SRC={msl_src}\n")
           EOF
+
+          # 官方工具追加DMMSLTR1 shader trailer
+          "$RUNNER_TEMP/venv/bin/python" engine/dm/tools/romfs_image.py --append-msl "${OUT_IMG}" "${MSL_SRC}"
+          # 官方校驗，印出trailer元數據到日誌
+          echo "==== inspect‑msl result after append ===="
+          "$RUNNER_TEMP/venv/bin/python" engine/dm/tools/romfs_image.py --inspect-msl "${OUT_IMG}"
+
+          # 打印壓縮前最終romfs.img大小（log直接查看，無需下載7z包）
+          echo "==== Final romfs.img size before 7z compression ===="
+          stat -f 'Bytes: %z | Human: %Sm' "${OUT_IMG}"
+
           ls -lhR hotload_out
           rm -f NX2Apple_Hotload_Pack.7z*
           (cd hotload_out && 7z a -mx0 -v1900m ../NX2Apple_Hotload_Pack.7z DmGame*.framework games)
           PARTS=(NX2Apple_Hotload_Pack.7z.*)
           shasum -a 256 "${PARTS[@]}" > SHA256SUMS.txt
-          printf 'TAG=%s\nCOMMIT=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > BUILD_COMPLETE.txt
-          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload Native‑Upstream ($RELEASE_TAG)" --notes "Upstream native --romfs separate, unmodified framework bundle"
+          printf 'TAG=%s\nCOMMIT=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$(date -u +%Y‑%m‑%dT%H:%M:%SZ)" > BUILD_COMPLETE.txt
+          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload Native‑Upstream ($RELEASE_TAG)" --notes "Upstream native --romfs separate + official romfs_image.py --append‑msl DMMSLTR1 shader trailer"
           gh release upload "$RELEASE_TAG" "${PARTS[@]}" SHA256SUMS.txt BUILD_COMPLETE.txt --repo "$TARGET_REPO" --clobber
