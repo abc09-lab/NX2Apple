@@ -1,24 +1,18 @@
 name: Build NX2Apple Hotload (Official ARM64)
-
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 concurrency:
   group: nx2apple-hotload-build
   cancel-in-progress: false
-
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 240
-
+    timeout-minutes: 360
     env:
       TARGET_REPO: ${{ secrets.TARGET_REPO }}
       RELEASE_TAG: ${{ secrets.RELEASE_TAG }}
-
     steps:
       - name: Check lock and disk
         id: check_done
@@ -29,13 +23,10 @@ jobs:
           test -n "${GH_TOKEN:-}"
           test -n "${TARGET_REPO:-}"
           test -n "${RELEASE_TAG:-}"
-
           CAN_PUSH=$(gh api "repos/$TARGET_REPO" --jq '.permissions.push' 2>/dev/null || echo "false")
           test "$CAN_PUSH" = "true"
-
           ASSETS=$(gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" --json assets --jq '.assets[].name' 2>/dev/null || true)
           BUILD_COMPLETE=$(gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" --json assets --jq '.assets[] | select(.name == "BUILD_COMPLETE.txt") | .url' 2>/dev/null || true)
-
           if printf '%s\n' "$ASSETS" | grep -Fxq "BUILD_COMPLETE.txt" && [ -n "$BUILD_COMPLETE" ]; then
             NOTES=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$BUILD_COMPLETE" 2>/dev/null || true)
             if printf '%s\n' "$NOTES" | grep -Fxq "COMMIT=$GITHUB_SHA"; then
@@ -46,7 +37,6 @@ jobs:
           else
             echo "done=false" >> "$GITHUB_OUTPUT"
           fi
-
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             IN_PROGRESS=$(gh run list --repo "${{ github.repository }}" --workflow build_nx2apple2.yml --status in_progress --json databaseId --jq 'length')
             if [ "$IN_PROGRESS" -gt 1 ]; then
@@ -70,6 +60,7 @@ jobs:
           set -euo pipefail
           xcrun simctl delete all || true
           sudo rm -rf /Users/runner/hostedtoolcache/* /Users/runner/Library/Android/sdk || true
+          df -h /
 
       - uses: actions/checkout@v4
         if: steps.check_done.outputs.done != 'true'
@@ -93,27 +84,22 @@ jobs:
           UPD_URL=$(printf '%s' "${UPD_URL:-none}" | tr -d '[:space:]')
           KEYS_URL=$(printf '%s' "${KEYS_URL:-none}" | tr -d '[:space:]')
           ZIP_PASS=$(printf '%s' "${ZIP_PASS:-none}" | tr -d '\r\n')
-
           [ "$URL_1" = "none" ] || [ "$URL_1" = "NONE" ] && { echo "Dry run mode: skipping download"; exit 0; }
           { [ "$URL_2" = "none" ] || [ "$URL_2" = "NONE" ]; } && URL_2=""
           { [ "$DLC_URL" = "none" ] || [ "$DLC_URL" = "NONE" ]; } && DLC_URL=""
           { [ "$UPD_URL" = "none" ] || [ "$UPD_URL" = "NONE" ]; } && UPD_URL=""
           { [ "$KEYS_URL" = "none" ] || [ "$KEYS_URL" = "NONE" ]; } && KEYS_URL=""
           { [ "$ZIP_PASS" = "none" ] || [ "$ZIP_PASS" = "NONE" ]; } && ZIP_PASS=""
-
           mkdir -p game_in
-
           if [ -n "$URL_2" ]; then
             curl -fL --retry 5 --retry-all-errors "$URL_1" -o base.z01
             curl -fL --retry 5 --retry-all-errors "$URL_2" -o base.zip
           else
             curl -fL --retry 5 --retry-all-errors "$URL_1" -o base.pkg
           fi
-
           [ -n "$DLC_URL" ] && curl -fL --retry 5 --retry-all-errors "$DLC_URL" -o dlc.pkg
           [ -n "$UPD_URL" ] && curl -fL --retry 5 --retry-all-errors "$UPD_URL" -o upd.pkg
           [ -n "$KEYS_URL" ] && curl -fL --retry 5 --retry-all-errors "$KEYS_URL" -o prod.keys
-
           if [ -f base.zip ]; then
             7z x base.zip ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y
           elif [ -f base.pkg ]; then
@@ -126,10 +112,8 @@ jobs:
               fi
             fi
           fi
-
           [ -f dlc.pkg ] && { 7z x dlc.pkg ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y >/dev/null 2>&1 || mv dlc.pkg game_in/dlc.nsp; }
-          [ -f upd.pkg ] && { 7z x upd.pkg ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y >/dev/null 2>&1 || mv upd.pkg game_in/upd.nsp; }
-
+          [ -f upd.pkg ] && { 7z x upd.pkg ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y >/dev/null 2>&1 || mv upd.pkg game_in/update.nsp; }
           rm -f base.z01 base.zip base.pkg dlc.pkg upd.pkg
           ls -lh game_in
 
@@ -167,6 +151,8 @@ jobs:
             brew link --overwrite cmake ninja p7zip xcodegen zstd glslang coreutils 2>/dev/null || true
           fi
           "$RUNNER_TEMP/venv/bin/python" tools/engine.py sync
+          echo "==== build_ipa_from_nsp.py help output ===="
+          "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py --help || true
 
       - name: Restore game shader cache
         if: steps.check_done.outputs.done != 'true'
@@ -176,6 +162,7 @@ jobs:
             game_in/*_build/shader
             build_out/shader
             build_out/cache
+            work_build/shader
           key: nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-${{ github.sha }}
           restore-keys: |
             nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-
@@ -184,8 +171,8 @@ jobs:
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
-          rm -rf build_out/shell_fw build_out/Game_Framework.ipa
-          mkdir -p build_out/shell_fw build_out/shader build_out/cache
+          rm -rf build_out/shell_fw build_out/Game_Framework.ipa work_build/shell-framework
+          mkdir -p build_out/shell_fw build_out/shader build_out/cache work_build
           KEYS_ARG=""
           [ -s prod.keys ] && KEYS_ARG="--keys prod.keys"
           export DM_COPY_ROMFS=NO
@@ -201,6 +188,7 @@ jobs:
             game_in/*_build/shader
             build_out/shader
             build_out/cache
+            work_build/shader
           key: nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-${{ github.sha }}
 
       - name: Build Hotload Package and Upload
@@ -210,106 +198,139 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist_pkg/Frameworks dist_pkg/games dist_pkg/dm-work/build/cache/metal_shader_cache
-          cp -R build_out/shell_fw/DmGame*.framework dist_pkg/Frameworks/
+          FW_SRC=""
+          for cand in \
+            build_out/shell_fw/DmGame*.framework \
+            work_build/shell-framework/DmGame*.framework \
+            game_in/*/shell-framework/DmGame*.framework \
+            game_in/*_build/shell-framework/DmGame*.framework
+          do
+            for p in $cand; do
+              if [ -d "$p" ]; then
+                FW_SRC="$p"
+                break 2
+              fi
+            done
+          done
+          if [ -z "$FW_SRC" ]; then
+            echo "ERROR: no DmGame*.framework found"
+            find . -name 'DmGame*.framework' 2>/dev/null | head -20 || true
+            exit 1
+          fi
+          echo "Using framework: $FW_SRC"
+          cp -R "$FW_SRC" dist_pkg/Frameworks/
           rm -rf dist_pkg/Frameworks/DmGame*.framework/_CodeSignature
           rm -rf dist_pkg/Frameworks/DmGame*.framework/Headers
           rm -rf dist_pkg/Frameworks/DmGame*.framework/Modules
           rm -f dist_pkg/Frameworks/DmGame*.framework/*.tbd
-
           "$RUNNER_TEMP/venv/bin/python" - << 'EOF'
-            import os, re, json, glob, struct, shutil, pathlib
+          import os, re, json, glob, struct, shutil, pathlib
+          fw_matches = glob.glob("dist_pkg/Frameworks/DmGame*.framework")
+          if not fw_matches:
+              raise SystemExit("No DmGame*.framework under dist_pkg/Frameworks")
+          fw_path = pathlib.Path(fw_matches[0])
+          manifest_path = fw_path / "game.manifest.json"
+          if not manifest_path.is_file():
+              raise SystemExit(f"Missing {manifest_path}")
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          tid = (
+              manifest.get("title_id")
+              or manifest.get("titleId")
+              or re.sub(r"^DmGame([0-9A-Fa-f]{16})\.framework$", r"\1", fw_path.name)
+          ).upper()
+          shader_chain_id = manifest.get("shader_chain") or manifest.get("shaderChain")
 
-            fw_path = pathlib.Path(glob.glob("dist_pkg/Frameworks/DmGame*.framework")[0])
-            manifest = json.loads((fw_path / "game.manifest.json").read_text(encoding="utf-8"))
+          romfs_candidates = []
+          for pattern in (
+              "work_build/extract/*/RomFS.img",
+              "game_in/*_build/extract/*/RomFS.img",
+              "game_in/**/extract/*/RomFS.img",
+              "**/RomFS.img",
+          ):
+              romfs_candidates.extend(glob.glob(pattern, recursive=True))
+          romfs_candidates = [p for p in romfs_candidates if os.path.isfile(p)]
+          if not romfs_candidates:
+              raise SystemExit("No RomFS.img found")
+          romfs_candidates.sort(key=lambda x: os.path.getsize(x), reverse=True)
+          romfs_path = pathlib.Path(romfs_candidates[0])
 
-            tid = (
-                manifest.get("title_id")
-                or manifest.get("titleId")
-                or re.sub(r"^DmGame([0-9A-Fa-f]{16})\.framework$", r"\1", fw_path.name)
-            ).upper()
+          shader_candidates = [
+              p for root in ("game_in", "build_out","work_build")
+              for p in glob.glob(f"{root}/**/b-*.img", recursive=True)
+              if os.path.isfile(p)
+              and not p.endswith(".key")
+              and os.path.getsize(p) > 2 * 1024 * 1024
+          ]
+          shader_candidates.sort(key=lambda x: os.path.getsize(x), reverse=True)
 
-            shader_chain_id = manifest.get("shader_chain") or manifest.get("shaderChain")
-            romfs_path = pathlib.Path(glob.glob("game_in/*_build/extract/*/RomFS.img")[0])
+          for root in ("game_in", "build_out","work_build"):
+              for d in glob.glob(f"{root}/**/b-*", recursive=True):
+                  if not os.path.isdir(d):
+                      continue
+                  if not glob.glob(os.path.join(d, "**", "*.metallib"), recursive=True):
+                      continue
+                  chain_dir = os.path.basename(d.rstrip("/"))
+                  cache_dir = pathlib.Path("dist_pkg/dm-work/build/cache/metal_shader_cache") / chain_dir
+                  cache_dir.mkdir(parents=True, exist_ok=True)
+                  for f in glob.glob(os.path.join(d, "**", "*"), recursive=True):
+                      if os.path.isfile(f):
+                          shutil.copy2(f, cache_dir / os.path.basename(f))
+                  print(f"Copied shader dir: {d} -> {cache_dir}")
 
-            shader_candidates = [
-                p for root in ("game_in", "build_out")
-                for p in glob.glob(f"{root}/**/b-*.img", recursive=True)
-                if os.path.isfile(p)
-                and not p.endswith(".key")
-                and os.path.getsize(p) > 2 * 1024 * 1024
-            ]
-            shader_candidates.sort(key=lambda x: os.path.getsize(x), reverse=True)
+          if not shader_candidates:
+              raise RuntimeError("No b-*.img larger than 2MB found")
+          shader_path = pathlib.Path(shader_candidates[0])
 
-            for root in ("game_in", "build_out"):
-                for d in glob.glob(f"{root}/**/b-*", recursive=True):
-                    if os.path.isdir(d) and glob.glob(os.path.join(d, "**", "*.metallib"), recursive=True):
-                        chain_dir = os.path.basename(d.rstrip("/"))
-                        cache_dir = pathlib.Path("dist_pkg/dm-work/build/cache/metal_shader_cache") / chain_dir
-                        cache_dir.mkdir(parents=True, exist_ok=True)
-                        for f in glob.glob(os.path.join(d, "**", "*"), recursive=True):
-                            if os.path.isfile(f):
-                                shutil.copy2(f, cache_dir / os.path.basename(f))
-                        print(f"Copied shader dir: {d} -> {cache_dir}")
+          if not shader_chain_id:
+              shader_chain_id = shader_path.stem
+          chain_bytes = shader_chain_id.encode("utf-8")[:24]
 
-            if not shader_candidates:
-                raise RuntimeError("No b-*.img larger than 2MB found")
+          game_out_dir = pathlib.Path("dist_pkg/games") / tid
+          game_out_dir.mkdir(parents=True, exist_ok=True)
+          out_img = game_out_dir / f"{tid}.img"
 
-            shader_path = pathlib.Path(shader_candidates[0])
-            if not shader_chain_id:
-                shader_chain_id = shader_path.stem
+          print(f"TitleID: {tid}")
+          print(f"RomFS: {romfs_path} ({romfs_path.stat().st_size} bytes)")
+          print(f"Shader: {shader_path} chain={shader_chain_id}")
 
-            chain_bytes = shader_chain_id.encode("utf-8")[:24]
-            game_out_dir = pathlib.Path("dist_pkg/games") / tid
-            game_out_dir.mkdir(parents=True, exist_ok=True)
-            out_img = game_out_dir / f"{tid}.img"
+          shutil.copy2(romfs_path, out_img)
+          base_end = out_img.stat().st_size
+          msl_offset = (base_end + 16_383) & ~16_383
+          msl_size = shader_path.stat().st_size
 
-            print(f"TitleID: {tid}")
-            print(f"RomFS: {romfs_path} ({romfs_path.stat().st_size} bytes)")
-            print(f"Shader: {shader_path} chain={shader_chain_id}")
+          with open(out_img, "r+b") as fout, open(shader_path, "rb") as fsh:
+              fout.seek(base_end)
+              if msl_offset > base_end:
+                  fout.write(b"\x00" * (msl_offset - base_end))
+              shutil.copyfileobj(fsh, fout, length=8 * 1024 * 1024)
+              raw_end = fout.tell()
+              aligned_footer = (raw_end + 7) & ~7
+              if aligned_footer > raw_end:
+                  fout.write(b"\x00" * (aligned_footer - raw_end))
+              footer = bytearray(64)
+              footer[0:8] = b"DMMSLTR1"
+              struct.pack_into("<I", footer, 8, 1)
+              footer[12] = 1
+              footer[13] = 0
+              struct.pack_into("<H", footer, 14, len(chain_bytes))
+              struct.pack_into("<Q", footer, 16, base_end)
+              struct.pack_into("<Q", footer, 24, msl_offset)
+              struct.pack_into("<Q", footer, 32, msl_size)
+              footer[40:40 + len(chain_bytes)] = chain_bytes
+              fout.write(footer)
 
-            shutil.copy2(romfs_path, out_img)
-            base_end = out_img.stat().st_size
-            msl_offset = (base_end + 16_383) & ~16_383
-            msl_size = shader_path.stat().st_size
-
-            with open(out_img, "r+b") as fout, open(shader_path, "rb") as fsh:
-                fout.seek(base_end)
-                if msl_offset > base_end:
-                    fout.write(b"\x00" * (msl_offset - base_end))
-                shutil.copyfileobj(fsh, fout, length=8 * 1024 * 1024)
-                raw_end = fout.tell()
-                aligned_footer = (raw_end + 7) & ~7
-                if aligned_footer > raw_end:
-                    fout.write(b"\x00" * (aligned_footer - raw_end))
-
-                footer = bytearray(64)
-                footer[0:8] = b"DMMSLTR1"
-                struct.pack_into("<I", footer, 8, 1)
-                footer[12] = 1
-                footer[13] = 0
-                struct.pack_into("<H", footer, 14, len(chain_bytes))
-                struct.pack_into("<Q", footer, 16, base_end)
-                struct.pack_into("<Q", footer, 24, msl_offset)
-                struct.pack_into("<Q", footer, 32, msl_size)
-                footer[40:40 + len(chain_bytes)] = chain_bytes
-                fout.write(footer)
-
-            (game_out_dir / ".titleid").write_text(f"{tid}\n", encoding="utf-8")
-
-            env_list = manifest.get("env")
-            if not isinstance(env_list, list):
-                env_list = ["DM_PSO_MTL4=0", "DM_PSO_WARM_MAX=0"]
-
-            (game_out_dir / "env.txt").write_text("\n".join(env_list) + "\n", encoding="utf-8")
-            print("env.txt written")
+          (game_out_dir / ".titleid").write_text(f"{tid}\n", encoding="utf-8")
+          env_list = manifest.get("env")
+          if not isinstance(env_list, list):
+              env_list = ["DM_PSO_MTL4=0", "DM_PSO_WARM_MAX=0"]
+          (game_out_dir / "env.txt").write_text("\n".join(env_list) + "\n", encoding="utf-8")
+          print("env.txt written")
           EOF
-
           ls -lhR dist_pkg
           7z a -mx0 -v1900m dist_pkg/NX2Apple_Hotload_Pack.7z dist_pkg/*
           PARTS=(dist_pkg/NX2Apple_Hotload_Pack.7z.*)
           shasum -a 256 "${PARTS[@]}" > dist_pkg/SHA256SUMS.txt
           printf 'TAG=%s\nCOMMIT=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist_pkg/BUILD_COMPLETE.txt
-
           gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Framework + DMMSLTR1 IMG + dm-work shader cache"
           gh release upload "$RELEASE_TAG" "${PARTS[@]}" dist_pkg/SHA256SUMS.txt --repo "$TARGET_REPO" --clobber
           gh release upload "$RELEASE_TAG" dist_pkg/BUILD_COMPLETE.txt --repo "$TARGET_REPO" --clobber
