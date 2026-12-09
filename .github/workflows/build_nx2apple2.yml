@@ -201,19 +201,25 @@ jobs:
           rm -f hotload_out/DmGame*.framework/*.tbd
 
           "$RUNNER_TEMP/venv/bin/python" - << 'EOF'
-          import os, re, json, glob, shutil, pathlib
+          import os, re, json, shutil
+          from pathlib import Path
 
-          profile_json_candidates = glob.glob("**/*_build/profile/*/*.json", recursive=True)
+          print("=== Search profile json ===")
+          profile_json_candidates = list(Path(".").rglob("*_build/profile/*/*.json"))
+          print(f"profile candidates count: {len(profile_json_candidates)}")
+          for p in profile_json_candidates:
+              print(f" -> {p}")
+
           profile_meta = None
           build_dir = None
           chain_id = ""
           for f in profile_json_candidates:
               try:
-                  d = json.loads(pathlib.Path(f).read_text(encoding="utf-8"))
+                  d = json.loads(f.read_text(encoding="utf-8"))
                   if "shader_chain" in d:
                       profile_meta = d
                       chain_id = d.get("shader_chain","")
-                      build_dir = pathlib.Path(f).parent.parent.parent
+                      build_dir = f.parent.parent.parent
                       break
               except Exception:
                   continue
@@ -227,33 +233,33 @@ jobs:
               if candidate.is_dir():
                   msl_src = candidate
 
-          if not msl_src or not msl_src.is_dir():
-              hits = [p for p in glob.glob("**/shader/ios/b-*", recursive=True) if os.path.isdir(p)]
-              if hits:
-                  msl_src = pathlib.Path(hits[0])
+          print("=== Fallback search shader dir b‑* ===")
+          fallback_shader = list(Path(".").rglob("*/shader/ios/b-*"))
+          print(f"fallback shader count: {len(fallback_shader)}")
+          for s in fallback_shader:
+              print(f" -> {s}")
 
           if not msl_src or not msl_src.is_dir():
-              raise SystemExit("ERROR: MSL source dir not found, neither from build profile nor fallback glob search")
+              if fallback_shader:
+                  msl_src = fallback_shader[0]
+
+          if not msl_src or not msl_src.is_dir():
+              raise SystemExit("ERROR: MSL source dir not found, neither from build profile nor fallback rglob search")
           print(f"Final MSL_SRC={msl_src}")
 
-          romfs_candidates = []
-          for pat in ("**/RomFS.img", "**/romfs.img"):
-              romfs_candidates.extend(glob.glob(pat, recursive=True))
-          romfs_list = sorted(
-              [p for p in romfs_candidates
-               if os.path.isfile(p) and not p.startswith("hotload_out")],
-              key=os.path.getsize, reverse=True
-          )
+          romfs_candidates = list(Path(".").rglob("*/RomFS.img"))
+          romfs_list = [p for p in romfs_candidates if p.is_file() and not "hotload_out" in str(p)]
+          romfs_list.sort(key=lambda x: x.stat().st_size, reverse=True)
           if not romfs_list:
               raise SystemExit("No RomFS.img found")
-          romfs_path = pathlib.Path(romfs_list[0])
+          romfs_path = romfs_list[0]
           print(f"Use upstream romfs.img, size={romfs_path.stat().st_size} bytes")
 
-          fw_matches = glob.glob("hotload_out/DmGame*.framework")
-          fw_path = pathlib.Path(fw_matches[0])
+          fw_matches = list(Path("hotload_out").glob("DmGame*.framework"))
+          fw_path = fw_matches[0]
           tid = re.sub(r"^DmGame([0-9A-Fa-f]{16})\.framework$", r"\1", fw_path.name).upper()
 
-          game_dir = pathlib.Path("hotload_out/games") / tid
+          game_dir = Path("hotload_out/games") / tid
           game_dir.mkdir(parents=True, exist_ok=True)
           out_img = game_dir / "romfs.img"
           shutil.copy2(romfs_path, out_img)
