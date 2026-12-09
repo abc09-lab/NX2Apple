@@ -207,13 +207,46 @@ jobs:
           fw_path = pathlib.Path(fw_matches[0])
           manifest_path = fw_path / "game.manifest.json"
           manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
           tid = (
               manifest.get("title_id")
               or manifest.get("titleId")
               or re.sub(r"^DmGame([0-9A-Fa-f]{16})\.framework$", r"\1", fw_path.name)
           ).upper()
+
+          work_dir_raw = manifest.get("work_dir","")
+          if not work_dir_raw:
+              raise SystemExit("ERROR: manifest missing work_dir, cannot locate profile/shader chain")
+          work_dir = pathlib.Path(work_dir_raw)
+          title_id_lower = tid.lower()
+          profile_dir = work_dir / "profile" / title_id_lower
+
+          # 讀profile拿shader chain id
+          profile_meta = None
+          for f in sorted(profile_dir.glob("*.json")):
+              try:
+                  d = json.loads(f.read_text(encoding="utf‑8"))
+                  if "shader_chain" in d:
+                      profile_meta = d
+                      break
+              except Exception:
+                  continue
+          if profile_meta is None:
+              raise SystemExit("ERROR: cannot locate profile json with shader_chain")
+          chain_id = profile_meta.get("shader_chain","")
+          if not chain_id:
+              raise SystemExit("ERROR: profile shader_chain is empty")
           print(f"TID={tid}")
-          # 上游RomFS.img，排除hotload_out輸出目錄
+          print(f"work_dir={work_dir}")
+          print(f"profile_dir={profile_dir}")
+          print(f"shader_chain_id={chain_id}")
+
+          # 方案A：從work‑dir/profile對應chain，定位MSL_SRC目錄
+          msl_src = work_dir / "shader" / "ios" / chain_id
+          if not msl_src.is_dir():
+              raise SystemExit(f"ERROR: MSL source dir not found: {msl_src}")
+
+          # 尋找上游RomFS.img，排除hotload_out輸出目錄
           romfs_candidates = []
           for pat in ("**/RomFS.img", "**/romfs.img"):
               romfs_candidates.extend(glob.glob(pat, recursive=True))
@@ -226,18 +259,14 @@ jobs:
               raise SystemExit("No RomFS.img found")
           romfs_path = pathlib.Path(romfs_list[0])
           print(f"Use upstream romfs.img, size={romfs_path.stat().st_size} bytes")
+
           game_dir = pathlib.Path("hotload_out/games") / tid
           game_dir.mkdir(parents=True, exist_ok=True)
           out_img = game_dir / "romfs.img"
           shutil.copy2(romfs_path, out_img)
-          # 尋找iOS shader b‑*目錄做MSL_SRC
-          msl_candidates = glob.glob("game_in/*_build/shader/ios/b‑*") + glob.glob("work_build/shader/ios/b‑*")
-          msl_src = pathlib.Path(msl_candidates[0]) if msl_candidates else None
-          if not msl_src or not msl_src.is_dir():
-              raise SystemExit("ERROR: Cannot find shader/ios/b‑* MSL source directory")
-          print(f"MSL_SRC={msl_src}")
+
           # 匯出變數給shell呼叫官方cli
-          with open(os.environ['GITHUB_ENV'],"a",encoding="utf-8") as f:
+          with open(os.environ['GITHUB_ENV'],"a",encoding="utf‑8") as f:
               f.write(f"TID={tid}\n")
               f.write(f"OUT_IMG={out_img}\n")
               f.write(f"MSL_SRC={msl_src}\n")
