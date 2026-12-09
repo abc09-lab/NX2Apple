@@ -195,6 +195,32 @@ class WinCheatsPackagingTests(unittest.TestCase):
             for sym in required_externs:
                 self.assertIn(sym, hdr, f'DmGameMenu.h missing symbol {sym} referenced by Launcher.m')
 
+    def test_launcher_m_mirrors_touch_controls_menu_and_drops_removed_pad_layout(self) -> None:
+        src = (ROOT / 'frontend-qt/nspb_qt/win/ios/Launcher.m').read_text(encoding='utf-8')
+        for removed in ('dm_pad_layout(', 'dm_pad_layout_offered', 'dm_pad_layout_set'):
+            self.assertNotIn(removed, src, f'Launcher.m still references removed symbol {removed}')
+        for required in (
+            'dm_pad_tap(',
+            'dm_pad_tap_offered(',
+            'dm_pad_tap_set(',
+            'dm_pad_custom_offered(',
+            'dm_pad_swap_face(',
+            'dm_pad_swap_face_set(',
+            'dm_pad_control_shown(',
+            'dm_pad_control_set(',
+            'dm_pad_scale(',
+            'dm_pad_scale_set(',
+            'dm_pad_opacity(',
+            'dm_pad_opacity_set(',
+            'dm_pad_custom_changed(',
+            'dm_pad_custom_reset(',
+            'DM_TOUCH_MENU_TEXT',
+            'nspb_touch_controls_menu',
+            'nspb_game_menu_text(5, @"Touch controls")',
+            'nspb_game_menu_text(6, @"%@, set in env.txt")',
+        ):
+            self.assertIn(required, src, f'Launcher.m missing touch controls bridge token {required}')
+
 
 class CheatsCoreAndFetchTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -543,6 +569,29 @@ class CheatsCoreAndFetchTests(unittest.TestCase):
                 self.assertNotIn(';', val, f'{p.name}:{k} has semicolon')
                 self.assertNotIn('；', val, f'{p.name}:{k} has full-width semicolon')
                 self.assertNotIn('—', val, f'{p.name}:{k} has em-dash')
+
+    def test_unbaked_code_and_long_utf8_keys_do_not_report_needs_bake(self) -> None:
+        long_cjk = '无' * 50  # 150 UTF-8 bytes
+        trunc_cjk = '无' * 42  # 126 UTF-8 bytes (<= 127)
+        tsv = (
+            '# BUILD_ID AABBCCDD11223344\n'
+            '# MAIN_RX_END 0x100000\n'
+            'row_type\tname\tcheat_key\tkind\tslot_id\tvariant_mask\ttarget_off\tpatched_word\tkey_mask\tdetail\n'
+            f'entry\t{trunc_cjk}\t{trunc_cjk}\tbaked_static\t0\t0x1\t0x400\t0xd503201f\t0x0\t\n'
+            'entry\tSkippedHook\tSkippedHook\tunbaked_code\t-1\t0x0\t0x500\t0xd503201f\t0x0\tconflict with rewriter site at 0x500\n'
+        )
+        meta = ch.CheatTrampolineMetadata.parse(tsv)
+        txt = (
+            f'[{long_cjk}]\n04000000 00000400 D503201F\n\n'
+            '[SkippedHook]\n04000000 00000500 D503201F\n'
+        )
+        items = ch.CheatFiles.parse_txt(txt)
+        self.assertEqual(len(items), 2)
+        an0 = ch.analyze_cheat_entry(items[0], main_rx_end=0x100000, trampolines=meta)
+        an1 = ch.analyze_cheat_entry(items[1], main_rx_end=0x100000, trampolines=meta)
+        self.assertEqual(an0.capability, ch.CAP_CODE_BAKED)
+        self.assertEqual(an1.capability, ch.CAP_UNSAFE_CODE)
+        self.assertEqual(an1.unsafe_detail, 'conflict with rewriter site at 0x500')
 
 
 if __name__ == '__main__':
