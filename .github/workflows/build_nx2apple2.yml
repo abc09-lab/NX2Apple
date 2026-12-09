@@ -1,4 +1,4 @@
-name: Build NX2Apple Hotload (Official ARM64 Bundle-Shader)
+name: Build NX2Apple Hotload (Official ARM64 Native Upstream)
 on:
   workflow_dispatch:
 permissions:
@@ -85,13 +85,11 @@ jobs:
           UPD_URL=$(printf '%s' "${UPD_URL:-none}" | tr -d '[:space:]')
           KEYS_URL=$(printf '%s' "${KEYS_URL:-none}" | tr -d '[:space:]')
           ZIP_PASS=$(printf '%s' "${ZIP_PASS:-none}" | tr -d '\r\n')
-
           if [ "$URL_1" = "none" ] || [ "$URL_1" = "NONE" ]; then
-            echo "Dry-run mode: skip download & all build steps"
+            echo "Dry‑run mode: skip download & all build steps"
             echo "build_skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-
           { [ "$URL_2" = "none" ] || [ "$URL_2" = "NONE" ]; } && URL_2=""
           { [ "$DLC_URL" = "none" ] || [ "$DLC_URL" = "NONE" ]; } && DLC_URL=""
           { [ "$UPD_URL" = "none" ] || [ "$UPD_URL" = "NONE" ]; } && UPD_URL=""
@@ -182,9 +180,8 @@ jobs:
           mkdir -p build_out/shell_fw build_out/shader build_out/cache work_build
           KEYS_ARG=""
           [ -s prod.keys ] && KEYS_ARG="--keys prod.keys"
-          export DM_COPY_ROMFS=NO
           "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py game_in \
-            $KEYS_ARG --shell-framework build_out/shell_fw -o build_out/Game_Framework.ipa
+            $KEYS_ARG --shell-framework build_out/shell_fw --romfs separate -o build_out/Game_Framework.ipa
 
       - name: Save game shader cache
         if: always() && steps.check_done.outputs.done != 'true' && steps.fetch_game.outputs.build_skip != 'true'
@@ -204,130 +201,44 @@ jobs:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-          rm -rf hotload_out && mkdir -p hotload_out
+          rm -rf hotload_out
+          mkdir -p hotload_out
+
           FW_SRC=$(find build_out game_in work_build -maxdepth 4 -type d -name "DmGame*.framework" | head -n 1)
           [ -z "$FW_SRC" ] && { echo "ERROR: no DmGame*.framework found"; exit 1; }
           echo "Using framework: $FW_SRC"
           cp -R "$FW_SRC" hotload_out/
-          rm -rf hotload_out/DmGame*.framework/_CodeSignature hotload_out/DmGame*.framework/Headers hotload_out/DmGame*.framework/Modules
+
+          # 只刪除打包殘留雜檔，完全不碰Mach‑O簽名
+          rm -rf hotload_out/DmGame*.framework/{_CodeSignature,Headers,Modules}
           rm -f hotload_out/DmGame*.framework/*.tbd
-          codesign --remove-signature hotload_out/DmGame*.framework/DmGame* || true
 
           "$RUNNER_TEMP/venv/bin/python" - << 'EOF'
-          import os, re, json, glob, struct, shutil, pathlib
-
+          import os, re, json, glob, shutil, pathlib
           fw_matches = glob.glob("hotload_out/DmGame*.framework")
-          if not fw_matches:
-              raise SystemExit("No DmGame*.framework under hotload_out")
           fw_path = pathlib.Path(fw_matches[0])
           manifest_path = fw_path / "game.manifest.json"
-          if not manifest_path.is_file():
-              raise SystemExit(f"Missing {manifest_path}")
           manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
           tid = (
               manifest.get("title_id")
               or manifest.get("titleId")
-              or re.sub(r"^DmGame([0-9A-Fa-f]{16})\.framework$", r"\1", fw_path.name)
+              or re.sub(r"^DmGame([0-9A‑Fa‑f]{16})\.framework$", r"\1", fw_path.name)
           ).upper()
 
-          # RomFS: 全局动态搜寻最大的 RomFS.img
           romfs_list = sorted(
               [p for p in glob.glob("**/RomFS.img", recursive=True) if os.path.isfile(p)],
-              key=os.path.getsize, reverse=True,
+              key=os.path.getsize, reverse=True
           )
           if not romfs_list:
               raise SystemExit("No RomFS.img found")
           romfs_path = pathlib.Path(romfs_list[0])
+          print(f"Use upstream native romfs.img, size={romfs_path.stat().st_size} bytes")
 
-          # Shader: 全局搜寻合并映像 b-*.img 与散档目录 b-*
-          shader_imgs = sorted(
-              [p for r in ("game_in", "build_out", "work_build")
-               for p in glob.glob(f"{r}/**/b-*.img", recursive=True)
-               if os.path.isfile(p) and not p.endswith(".key") and os.path.getsize(p) > 2 * 1024 * 1024],
-              key=os.path.getsize, reverse=True,
-          )
-          shader_dirs = [
-              d for r in ("game_in", "build_out", "work_build")
-              for d in glob.glob(f"{r}/**/b-*", recursive=True)
-              if os.path.isdir(d) and glob.glob(os.path.join(d, "**", "*.metallib"), recursive=True)
-          ]
-
-          # chain_id: 优先 manifest，其次从映像文件名/目录名回退读取，不硬报错退出
-          chain_id = manifest.get("shader_chain") or manifest.get("shaderChain")
-          if not chain_id:
-              if shader_imgs:
-                  chain_id = pathlib.Path(shader_imgs[0]).stem
-              elif shader_dirs:
-                  chain_id = os.path.basename(shader_dirs[0].rstrip("/"))
-          if not chain_id:
-              raise SystemExit("No compiled iOS shader cache or image found")
-          print(f"TitleID: {tid}")
-          print(f"Shader chain: {chain_id}")
-          print(f"RomFS: {romfs_path} ({romfs_path.stat().st_size} bytes)")
-          print(f"Shader imgs: {len(shader_imgs)}, shader dirs: {len(shader_dirs)}")
-
-          # 内嵌 shader 到 Framework/Resources/metal_shader_cache/<chain_id>
-          dst_cache = fw_path / "Resources" / "metal_shader_cache" / chain_id
-          dst_cache.mkdir(parents=True, exist_ok=True)
-          copied_count = 0
-          if shader_dirs:
-              print(f"Copy shader folder: {shader_dirs[0]}")
-              for f in glob.glob(os.path.join(shader_dirs[0], "**", "*"), recursive=True):
-                  if os.path.isfile(f):
-                      shutil.copy2(f, dst_cache / os.path.basename(f))
-                      copied_count += 1
-          elif shader_imgs:
-              print(f"Copy merged b-*.img: {shader_imgs[0]}")
-              shutil.copy2(shader_imgs[0], dst_cache / pathlib.Path(shader_imgs[0]).name)
-              copied_count += 1
-          print(f"Total shader assets embedded into framework Resources: {copied_count}")
-          if copied_count == 0:
-              raise RuntimeError(f"Zero shader assets found for chain {chain_id}")
-
-          # 注入 bundle shader root 到 framework 内部 manifest，不依赖外部 env.txt
-          env_list = manifest.get("env") if isinstance(manifest.get("env"), list) else []
-          if not any(x.startswith("DM_METAL_SHADER_BUNDLE_ROOT=") for x in env_list):
-              env_list.append("DM_METAL_SHADER_BUNDLE_ROOT=metal_shader_cache")
-          manifest["env"] = env_list
-          manifest_path.write_text(
-              json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-          )
-
-          # 生成 games/<TID>/romfs.img
           game_dir = pathlib.Path("hotload_out/games") / tid
           game_dir.mkdir(parents=True, exist_ok=True)
           out_img = game_dir / "romfs.img"
           shutil.copy2(romfs_path, out_img)
-
-          # 追加 DMMSLTR1 trailer（仅作 chain_id 校验，实际 shader 来自 framework bundle）
-          if shader_imgs:
-              sh_path = pathlib.Path(shader_imgs[0])
-              chain_bytes = chain_id.encode("utf-8")[:24]
-              base_end = out_img.stat().st_size
-              msl_offset = (base_end + 16_383) & ~16_383
-              msl_size = sh_path.stat().st_size
-              with open(out_img, "r+b") as fout, open(sh_path, "rb") as fsh:
-                  fout.seek(base_end)
-                  if msl_offset > base_end:
-                      fout.write(b"\x00" * (msl_offset - base_end))
-                  shutil.copyfileobj(fsh, fout, length=8 * 1024 * 1024)
-                  raw_end = fout.tell()
-                  aligned_footer = (raw_end + 7) & ~7
-                  if aligned_footer > raw_end:
-                      fout.write(b"\x00" * (aligned_footer - raw_end))
-                  footer = bytearray(64)
-                  footer[0:8] = b"DMMSLTR1"
-                  struct.pack_into("<I", footer, 8, 1)
-                  footer[12] = 1
-                  footer[13] = 0
-                  struct.pack_into("<H", footer, 14, len(chain_bytes))
-                  struct.pack_into("<Q", footer, 16, base_end)
-                  struct.pack_into("<Q", footer, 24, msl_offset)
-                  struct.pack_into("<Q", footer, 32, msl_size)
-                  footer[40:40 + len(chain_bytes)] = chain_bytes
-                  fout.write(footer)
-              print("DMMSLTR1 trailer appended (chain-id only for validation)")
           EOF
 
           ls -lhR hotload_out
@@ -335,7 +246,7 @@ jobs:
           (cd hotload_out && 7z a -mx0 -v1900m ../NX2Apple_Hotload_Pack.7z DmGame*.framework games)
           PARTS=(NX2Apple_Hotload_Pack.7z.*)
           shasum -a 256 "${PARTS[@]}" > SHA256SUMS.txt
-          printf 'TAG=%s\nCOMMIT=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > BUILD_COMPLETE.txt
+          printf 'TAG=%s\nCOMMIT=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$(date -u +%Y‑%m‑%dT%H:%M:%SZ)" > BUILD_COMPLETE.txt
 
-          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload ($RELEASE_TAG)" --notes "Bundle-Embedded Shader Framework + romfs.img"
+          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload Native‑Upstream ($RELEASE_TAG)" --notes "Upstream native --romfs separate, unmodified framework bundle"
           gh release upload "$RELEASE_TAG" "${PARTS[@]}" SHA256SUMS.txt BUILD_COMPLETE.txt --repo "$TARGET_REPO" --clobber
