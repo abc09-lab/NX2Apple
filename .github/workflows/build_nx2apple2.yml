@@ -193,96 +193,99 @@ jobs:
           set -euo pipefail
           rm -rf hotload_out
           mkdir -p hotload_out
+
           FW_SRC=$(find build_out game_in work_build -maxdepth 4 -type d -name "DmGame*.framework" | head -n 1)
-          [ -z "$FW_SRC" ] && { echo "ERROR: no DmGame*.framework found"; exit 1; }
+          [ -z "$FW_SRC" ] && { echo "FATAL: Missing DmGame*.framework"; exit 1; }
           echo "Using framework: $FW_SRC"
           cp -R "$FW_SRC" hotload_out/
           rm -rf hotload_out/DmGame*.framework/{_CodeSignature,Headers,Modules}
           rm -f hotload_out/DmGame*.framework/*.tbd
 
           "$RUNNER_TEMP/venv/bin/python" - << 'EOF'
-          import os, re, json, shutil
+          import os, re, json, shutil, sys
           from pathlib import Path
 
-          print("=== Search profile json ===")
-          profile_json_candidates = list(Path(".").rglob("*_build/profile/*/*.json"))
-          print(f"profile candidates count: {len(profile_json_candidates)}")
-          for p in profile_json_candidates:
-              print(f" -> {p}")
-
-          profile_meta = None
+          # 尋找 *_build 帶 extract 的建構目錄
+          build_candidates = list(Path(".").rglob("*_build"))
           build_dir = None
-          chain_id = ""
-          for f in profile_json_candidates:
-              try:
-                  d = json.loads(f.read_text(encoding="utf-8"))
-                  if "shader_chain" in d:
-                      profile_meta = d
-                      chain_id = d.get("shader_chain","")
-                      build_dir = f.parent.parent.parent
-                      break
-              except Exception:
-                  continue
-
+          for d in build_candidates:
+              if d.is_dir() and (d / "extract").exists():
+                  build_dir = d
+                  break
+          if build_dir is None:
+              print("FATAL: valid *_build dir (with extract/) not found")
+              sys.exit(1)
           print(f"build_dir={build_dir}")
-          print(f"shader_chain_id={chain_id}")
 
-          msl_src = None
-          if build_dir and chain_id:
-              candidate = build_dir / "shader" / "ios" / chain_id
-              if candidate.is_dir():
-                  msl_src = candidate
+          # 取得 shader b‑*.img + .key
+          shader_ios = build_dir / "shader" / "ios"
+          img_candidates = sorted(list(shader_ios.glob("b-*.img")))
+          if not img_candidates:
+              print("FATAL: b‑*.img shader cache not found")
+              sys.exit(1)
+          msl_img = img_candidates[0]
+          chain_stem = msl_img.stem
+          msl_key = shader_ios / f"{chain_stem}.key"
+          if not msl_key.is_file():
+              print(f"FATAL: missing shader key {msl_key}")
+              sys.exit(1)
+          print(f"msl_img={msl_img}")
 
-          print("=== Fallback search shader dir b‑* ===")
-          fallback_shader = list(Path(".").rglob("*/shader/ios/b-*"))
-          print(f"fallback shader count: {len(fallback_shader)}")
-          for s in fallback_shader:
-              print(f" -> {s}")
+          # 找原始RomFS.img，排除hotload_out
+          romfs_candidates = list(Path(".").rglob("**/RomFS.img"))
+          valid_romfs = [p for p in romfs_candidates if p.is_file() and "hotload_out" not in str(p)]
+          valid_romfs.sort(key=lambda x:x.stat().st_size, reverse=True)
+          if not valid_romfs:
+              print("FATAL: source RomFS.img not found")
+              sys.exit(1)
+          romfs_path = valid_romfs[0]
+          print(f"source_romfs={romfs_path}, bytes={romfs_path.stat().st_size}")
 
-          if not msl_src or not msl_src.is_dir():
-              if fallback_shader:
-                  msl_src = fallback_shader[0]
-
-          if not msl_src or not msl_src.is_dir():
-              raise SystemExit("ERROR: MSL source dir not found, neither from build profile nor fallback rglob search")
-          print(f"Final MSL_SRC={msl_src}")
-
-          romfs_candidates = list(Path(".").rglob("*/RomFS.img"))
-          romfs_list = [p for p in romfs_candidates if p.is_file() and not "hotload_out" in str(p)]
-          romfs_list.sort(key=lambda x: x.stat().st_size, reverse=True)
-          if not romfs_list:
-              raise SystemExit("No RomFS.img found")
-          romfs_path = romfs_list[0]
-          print(f"Use upstream romfs.img, size={romfs_path.stat().st_size} bytes")
-
+          # 解析TitleID由framework名
           fw_matches = list(Path("hotload_out").glob("DmGame*.framework"))
           fw_path = fw_matches[0]
           tid = re.sub(r"^DmGame([0-9A-Fa-f]{16})\.framework$", r"\1", fw_path.name).upper()
+          print(f"TID={tid}")
 
           game_dir = Path("hotload_out/games") / tid
           game_dir.mkdir(parents=True, exist_ok=True)
           out_img = game_dir / "romfs.img"
           shutil.copy2(romfs_path, out_img)
+          print(f"out_img={out_img}")
 
           with open(os.environ['GITHUB_ENV'],"a",encoding="utf-8") as f:
               f.write(f"TID={tid}\n")
               f.write(f"OUT_IMG={out_img}\n")
-              f.write(f"MSL_SRC={msl_src}\n")
+              f.write(f"MSL_IMG={msl_img}\n")
           EOF
 
-          "$RUNNER_TEMP/venv/bin/python" engine/dm/tools/romfs_image.py --append-msl "${OUT_IMG}" "${MSL_SRC}"
-          echo "==== inspect-msl result after append ===="
-          "$RUNNER_TEMP/venv/bin/python" engine/dm/tools/romfs_image.py --inspect-msl "${OUT_IMG}"
+          # 執行官方追加 DMMSLTR1
+          echo "Run --append-msl"
+          "$RUNNER_TEMP/venv/bin/python" engine/dm/tools/romfs_image.py --append-msl "${OUT_IMG}" "${MSL_IMG}"
 
-          echo "==== Final romfs.img size before 7z compression ===="
+          # 硬性校驗：必須存在 DMMSLTR1 trailer，拒絕原始img
+          echo "inspect-msl validate trailer"
+          INSPECT_OUT=$("$RUNNER_TEMP/venv/bin/python" engine/dm/tools/romfs_image.py --inspect-msl "${OUT_IMG}")
+          echo "${INSPECT_OUT}"
+          echo "${INSPECT_OUT}" | grep -q "DMMSLTR1" || {
+              echo "FATAL: NO DMMSLTR1 trailer! raw original img rejected."
+              exit 1
+          }
+
+          echo "==== Final patched romfs.img size ===="
           stat -f 'Bytes: %z | Human: %Sm' "${OUT_IMG}"
           ls -lh "${OUT_IMG}"
 
+          # 打包：強制同時包含 framework + games/<TID>/romfs.img
           ls -lhR hotload_out
           rm -f NX2Apple_Hotload_Pack.7z*
           (cd hotload_out && 7z a -mx0 -v1900m ../NX2Apple_Hotload_Pack.7z DmGame*.framework games)
+
           PARTS=(NX2Apple_Hotload_Pack.7z.*)
           shasum -a 256 "${PARTS[@]}" > SHA256SUMS.txt
           printf 'TAG=%s\nCOMMIT=%s\nDONE=%s\n' "$RELEASE_TAG" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > BUILD_COMPLETE.txt
-          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload Native‑Upstream ($RELEASE_TAG)" --notes "Upstream native --romfs separate + official romfs_image.py --append-msl DMMSLTR1 shader trailer"
+
+          set +e
+          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "NX2Apple Hotload" --notes "framework + patched romfs.img (DMMSLTR1)"
           gh release upload "$RELEASE_TAG" "${PARTS[@]}" SHA256SUMS.txt BUILD_COMPLETE.txt --repo "$TARGET_REPO" --clobber
+          set -e
