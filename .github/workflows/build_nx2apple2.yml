@@ -43,6 +43,7 @@ jobs:
               echo "done=true" >> "$GITHUB_OUTPUT"
             fi
           fi
+
       - name: Select Xcode 27.2
         if: steps.check_done.outputs.done != 'true'
         run: |
@@ -52,6 +53,7 @@ jobs:
           sudo xcode-select -s "$XCODE_DIR/Contents/Developer"
           xcodebuild -version | grep -q "Xcode 27.2"
           xcodebuild -downloadComponent MetalToolchain
+
       - name: Free disk space
         if: steps.check_done.outputs.done != 'true'
         run: |
@@ -59,10 +61,12 @@ jobs:
           xcrun simctl delete all || true
           sudo rm -rf /Users/runner/hostedtoolcache/* /Users/runner/Library/Android/sdk || true
           df -h /
+
       - uses: actions/checkout@v4
         if: steps.check_done.outputs.done != 'true'
         with:
           submodules: recursive
+
       - name: Fetch game, DLC and keys
         id: fetch_game
         if: steps.check_done.outputs.done != 'true'
@@ -82,7 +86,7 @@ jobs:
           KEYS_URL=$(printf '%s' "${KEYS_URL:-none}" | tr -d '[:space:]')
           ZIP_PASS=$(printf '%s' "${ZIP_PASS:-none}" | tr -d '\r\n')
           if [ "$URL_1" = "none" ] || [ "$URL_1" = "NONE" ]; then
-            echo "Dry‑run mode: skip download & all build steps"
+            echo "Dry-run mode: skip download & all build steps"
             echo "build_skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -117,6 +121,7 @@ jobs:
           [ -f upd.pkg ] && { 7z x upd.pkg ${ZIP_PASS:+-p"$ZIP_PASS"} -ogame_in/ -y >/dev/null 2>&1 || mv upd.pkg game_in/update.nsp; }
           rm -f base.z01 base.zip base.pkg dlc.pkg upd.pkg
           ls -lh game_in
+
       - name: Restore shared build tools cache
         id: tools_cache
         if: steps.check_done.outputs.done != 'true' && steps.fetch_game.outputs.build_skip != 'true'
@@ -133,6 +138,7 @@ jobs:
             ${{ runner.temp }}/venv
             ${{ runner.temp }}/nx2apple_arm64
           key: nx2apple-shared-arm64-v2-${{ runner.arch }}
+
       - name: Sync NX2Apple engine
         if: steps.check_done.outputs.done != 'true' && steps.fetch_game.outputs.build_skip != 'true'
         env:
@@ -152,6 +158,7 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" tools/engine.py sync
           echo "==== build_ipa_from_nsp.py help output ===="
           "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py --help || true
+
       - name: Restore game shader cache
         if: steps.check_done.outputs.done != 'true' && steps.fetch_game.outputs.build_skip != 'true'
         uses: actions/cache/restore@v4
@@ -164,6 +171,7 @@ jobs:
           key: nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-${{ github.sha }}
           restore-keys: |
             nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-
+
       - name: Build Game Framework and Shaders
         if: steps.check_done.outputs.done != 'true' && steps.fetch_game.outputs.build_skip != 'true'
         run: |
@@ -174,6 +182,7 @@ jobs:
           [ -s prod.keys ] && KEYS_ARG="--keys prod.keys"
           "$RUNNER_TEMP/venv/bin/python" engine/scripts/build_ipa_from_nsp.py game_in \
             $KEYS_ARG --shell-framework build_out/shell_fw --romfs separate -o build_out/Game_Framework.ipa
+
       - name: Save game shader cache
         if: always() && steps.check_done.outputs.done != 'true' && steps.fetch_game.outputs.build_skip != 'true'
         continue-on-error: true
@@ -185,6 +194,7 @@ jobs:
             build_out/cache
             work_build/shader
           key: nx2apple-hotload-iosfull-${{ env.RELEASE_TAG }}-${{ github.sha }}
+
       - name: Build Hotload Package and Upload
         if: steps.check_done.outputs.done != 'true' && steps.fetch_game.outputs.build_skip != 'true'
         env:
@@ -202,10 +212,13 @@ jobs:
           rm -f hotload_out/DmGame*.framework/*.tbd
 
           "$RUNNER_TEMP/venv/bin/python" - << 'EOF'
-          import os, re, json, shutil, sys
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
           from pathlib import Path
 
-          # 尋找 *_build 帶 extract 的建構目錄
           build_candidates = list(Path(".").rglob("*_build"))
           build_dir = None
           for d in build_candidates:
@@ -213,36 +226,38 @@ jobs:
                   build_dir = d
                   break
           if build_dir is None:
-              print("FATAL: valid *_build dir (with extract/) not found")
+              print("FATAL: valid *_build dir with extract/ not found")
               sys.exit(1)
           print(f"build_dir={build_dir}")
 
-          # 取得 shader b‑*.img + .key
           shader_ios = build_dir / "shader" / "ios"
-          img_candidates = sorted(list(shader_ios.glob("b-*.img")))
+          img_candidates = sorted(shader_ios.glob("b-*.img"))
           if not img_candidates:
-              print("FATAL: b‑*.img shader cache not found")
+              print("FATAL: b-*.img shader cache not found")
               sys.exit(1)
           msl_img = img_candidates[0]
-          chain_stem = msl_img.stem
-          msl_key = shader_ios / f"{chain_stem}.key"
+          msl_key = shader_ios / f"{msl_img.stem}.key"
           if not msl_key.is_file():
-              print(f"FATAL: missing shader key {msl_key}")
+              print(f"FATAL: missing shader key: {msl_key}")
               sys.exit(1)
           print(f"msl_img={msl_img}")
 
-          # 找原始RomFS.img，排除hotload_out
           romfs_candidates = list(Path(".").rglob("**/RomFS.img"))
-          valid_romfs = [p for p in romfs_candidates if p.is_file() and "hotload_out" not in str(p)]
-          valid_romfs.sort(key=lambda x:x.stat().st_size, reverse=True)
+          valid_romfs = [
+              p for p in romfs_candidates
+              if p.is_file() and "hotload_out" not in str(p)
+          ]
+          valid_romfs.sort(key=lambda p: p.stat().st_size, reverse=True)
           if not valid_romfs:
               print("FATAL: source RomFS.img not found")
               sys.exit(1)
           romfs_path = valid_romfs[0]
           print(f"source_romfs={romfs_path}, bytes={romfs_path.stat().st_size}")
 
-          # 解析TitleID由framework名
           fw_matches = list(Path("hotload_out").glob("DmGame*.framework"))
+          if not fw_matches:
+              print("FATAL: copied DmGame*.framework not found")
+              sys.exit(1)
           fw_path = fw_matches[0]
           tid = re.sub(r"^DmGame([0-9A-Fa-f]{16})\.framework$", r"\1", fw_path.name).upper()
           print(f"TID={tid}")
@@ -253,31 +268,57 @@ jobs:
           shutil.copy2(romfs_path, out_img)
           print(f"out_img={out_img}")
 
-          with open(os.environ['GITHUB_ENV'],"a",encoding="utf-8") as f:
-              f.write(f"TID={tid}\n")
-              f.write(f"OUT_IMG={out_img}\n")
-              f.write(f"MSL_IMG={msl_img}\n")
+          python_bin = os.environ.get("RUNNER_TEMP", "")
+          romfs_tool = Path("engine/dm/tools/romfs_image.py")
+          if not romfs_tool.is_file():
+              print(f"FATAL: romfs tool not found: {romfs_tool}")
+              sys.exit(1)
+
+          cmd_append = [
+              sys.executable,
+              str(romfs_tool),
+              "--append-msl",
+              str(out_img),
+              str(msl_img),
+          ]
+          print("Run:", " ".join(cmd_append))
+          result_append = subprocess.run(cmd_append, text=True, capture_output=True)
+          print(result_append.stdout)
+          print(result_append.stderr, file=sys.stderr)
+          if result_append.returncode != 0:
+              print(f"FATAL: --append-msl failed: {result_append.returncode}")
+              sys.exit(result_append.returncode)
+
+          cmd_inspect = [
+              sys.executable,
+              str(romfs_tool),
+              "--inspect-msl",
+              str(out_img),
+          ]
+          print("Run:", " ".join(cmd_inspect))
+          result_inspect = subprocess.run(cmd_inspect, text=True, capture_output=True)
+          print(result_inspect.stdout)
+          print(result_inspect.stderr, file=sys.stderr)
+          if result_inspect.returncode != 0:
+              print(f"FATAL: --inspect-msl failed: {result_inspect.returncode}")
+              sys.exit(result_inspect.returncode)
+
+          if "DMMSLTR1" not in result_inspect.stdout:
+              print("FATAL: DMMSLTR1 trailer not found after append-msl")
+              sys.exit(1)
+
+          print(f"Final patched romfs bytes={out_img.stat().st_size}")
           EOF
 
-          # 執行官方追加 DMMSLTR1
-          echo "Run --append-msl"
-          "$RUNNER_TEMP/venv/bin/python" engine/dm/tools/romfs_image.py --append-msl "${OUT_IMG}" "${MSL_IMG}"
-
-          # 硬性校驗：必須存在 DMMSLTR1 trailer，拒絕原始img
-          echo "inspect-msl validate trailer"
-          INSPECT_OUT=$("$RUNNER_TEMP/venv/bin/python" engine/dm/tools/romfs_image.py --inspect-msl "${OUT_IMG}")
-          echo "${INSPECT_OUT}"
-          echo "${INSPECT_OUT}" | grep -q "DMMSLTR1" || {
-              echo "FATAL: NO DMMSLTR1 trailer! raw original img rejected."
-              exit 1
-          }
-
           echo "==== Final patched romfs.img size ===="
-          stat -f 'Bytes: %z | Human: %Sm' "${OUT_IMG}"
-          ls -lh "${OUT_IMG}"
+          OUT_IMG=$(find hotload_out/games -type f -name romfs.img | head -n 1)
+          [ -z "$OUT_IMG" ] && { echo "FATAL: patched romfs.img missing"; exit 1; }
+          stat -f 'Bytes: %z | Human: %Sm' "$OUT_IMG"
+          ls -lh "$OUT_IMG"
 
-          # 打包：強制同時包含 framework + games/<TID>/romfs.img
+          echo "==== Final hotload output ===="
           ls -lhR hotload_out
+
           rm -f NX2Apple_Hotload_Pack.7z*
           (cd hotload_out && 7z a -mx0 -v1900m ../NX2Apple_Hotload_Pack.7z DmGame*.framework games)
 
